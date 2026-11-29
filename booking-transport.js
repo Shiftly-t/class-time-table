@@ -8,6 +8,7 @@ const READS = new Set([
   'planBatchedRestore',
   'view',
   'preferenceView',
+  'teacherSubjectView',
   'courses',
   'getSettings',
   'slots',
@@ -42,6 +43,10 @@ const blocked = (message) => Object.assign(Error(message), { code: 'booking/resu
 // Keep both the deployed booking contract and the migrated seasonal contract.
 const confirmedMutation = (response, request) => {
   const d = response?.data;
+  if (request.action === 'teacherSubjectSave')
+    return d?.ok === true && d.teacherUid === request.teacherUid &&
+      d.revision === request.expectedRevision + 1 && d.configured === true &&
+      d.setting?.mode === request.setting?.mode && Array.isArray(d.setting?.subjects);
   if (['preferenceSubmit', 'preferenceChange', 'preferenceDecline'].includes(request.action)) {
     try {
       const p = readPublicPreference(d, request.courseId);
