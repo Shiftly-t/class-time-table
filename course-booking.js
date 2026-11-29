@@ -3,7 +3,7 @@ import {
   getFunctions,
   httpsCallable,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-functions.js';
-import { readPublicBookingView, readPublicPreference, readFlexiblePublication, flexibleCanChange, flexibleSlotLabel, flexiblePublicationCounts } from './booking-public-response.js';
+import { readPublicBookingView, readPublicPreference, readFlexiblePublication, flexibleCanChange, flexibleSlotLabel, flexiblePublicationCounts, flexibleResponseAction } from './booking-public-response.js';
 import { createBookingTransport } from './booking-transport.js';
 import { groupPublishedLessons } from './published-lesson-groups.js';
 import * as config from './config.js';
@@ -282,7 +282,7 @@ function home() {
   if (declined)
     return (
       h +
-      `<div class="divider"></div><span class="badge gray">不参加で回答済み</span><h3>今回は講習に参加しない回答を受け付けています。</h3>${preference ? '<div class="notice">回答済みです。変更をご希望の場合は校舎へ直接ご連絡ください。</div>'+flexibleQrNotice() : phase === 'open' ? `<div class="actions">${btn('join', '参加に変更して希望日時を選ぶ', 'primary')}</div>` : '<p class="muted">締切後の変更は教室へ直接お問い合わせください。</p>'}`
+      `<div class="divider"></div><span class="badge gray">不参加で回答済み</span><h3>今回は講習に参加しない回答を受け付けています。</h3>${preference ? '<div class="notice">回答済みです。変更をご希望の場合は校舎へ直接ご連絡ください。</div>'+resubmissionNotice()+flexibleQrNotice() : phase === 'open' ? `<div class="actions">${btn('join', '参加に変更して希望日時を選ぶ', 'primary')}</div>` : '<p class="muted">締切後の変更は教室へ直接お問い合わせください。</p>'}`
     );
   if (answered) return h + (preference ? flexibleSubmitted() : submitted());
   if (phase === 'closed')
@@ -333,9 +333,13 @@ function flexibleCountValid() {
 function flexibleQrNotice() {
   return '<section class="flexible-qr-notice"><h3>QRコードは大切に保管してください</h3><p>このQRコードは、申し込み後も時間割や授業日程の変更を確認する際に使用します。該当する講習が終了するまで、紛失しないよう大切に保管してください。他の方との共有はお控えください。</p></section>';
 }
+function resubmissionNotice(){
+  if(!preference||preference.status==='unanswered'||!flexibleCanChange(data.phase,flexiblePublication,preference))return '';
+  return '<section class="flexible-resubmission-notice"><h3>申し込み内容の再提出が許可されました</h3><p>校舎の許可により、期限までに1回だけ再提出できます。再提出しなければ以前の回答が保持されます。</p><p><strong>再提出期限：'+esc(datetime(flexiblePublication.resubmission.expiresAtMs))+'まで</strong></p><div class="actions">'+btn(preference.status==='submitted'?'edit':'join',preference.status==='submitted'?'申し込み内容を変更する':'参加に変更する','primary')+(preference.status==='submitted'?btn('declineReview','不参加に変更する'):'')+'</div></section>';
+}
 function flexibleSubmitted() {
   const p = preference;
-  return `<div class="divider"></div><span class="badge ok">申し込み提出済み</span><section class="flexible-pending-notice" role="status"><h2>授業日程はまだ確定していません</h2><p>お申し込みは正常に受け付けています。現在、校舎にて授業日程を調整しています。</p><p>校舎で授業日程を確定・公開しましたら、このQRコードから時間割をご確認いただけます。お手数ですが、定期的にご確認ください。</p></section>${flexibleQrNotice()}<div class="statrow"><div class="stat"><strong>${p.candidateSlotIds.length}</strong><small>受講可能候補</small></div><div class="stat"><strong>${p.desiredCount}</strong><small>希望受講コマ</small></div></div><h3>提出した受講可能日時</h3>${lis(p.candidateSlotIds)}<p class="muted">保護者から伝えたいこと：${esc(p.remarks || '（記入なし）')}</p><div class="notice">提出後はオンラインで変更できません。希望日時・コマ数・参加の変更は校舎へ直接ご連絡ください。</div>`;
+  return `<div class="divider"></div><span class="badge ok">申し込み提出済み</span>${resubmissionNotice()}<section class="flexible-pending-notice" role="status"><h2>授業日程はまだ確定していません</h2><p>お申し込みは正常に受け付けています。現在、校舎にて授業日程を調整しています。</p><p>校舎で授業日程を確定・公開しましたら、このQRコードから時間割をご確認いただけます。お手数ですが、定期的にご確認ください。</p></section>${flexibleQrNotice()}<div class="statrow"><div class="stat"><strong>${p.candidateSlotIds.length}</strong><small>受講可能候補</small></div><div class="stat"><strong>${p.desiredCount}</strong><small>希望受講コマ</small></div></div><h3>提出した受講可能日時</h3>${lis(p.candidateSlotIds)}<p class="muted">保護者から伝えたいこと：${esc(p.remarks || '（記入なし）')}</p>${flexibleCanChange(data.phase,flexiblePublication,preference)?'<div class="notice">再提出を確定するとオンライン変更は再びできなくなります。</div>':'<div class="notice">提出後はオンラインで変更できません。希望日時・コマ数・参加の変更は校舎へ直接ご連絡ください。</div>'}`;
 }
 function flexiblePublished() {
   const p=preference,b=flexiblePublication;
@@ -465,7 +469,7 @@ async function confirmFirstResponse(declined=false) {
   title.textContent=declined?'不参加回答の確定':'提出の最終確認';
   const description=document.createElement('div');description.id='finalResponseDescription';
   const warning=document.createElement('p');
-  warning.textContent='一度提出を確定すると、受付期間内であってもオンラインで変更することはできません。変更をご希望の場合は、校舎へ直接ご連絡いただく必要があります。';
+  warning.textContent=preference.revision>0?'今回の再提出を確定すると、以前の回答が更新され、再提出の許可は終了します。さらに変更をご希望の場合は校舎へ直接ご連絡ください。':'一度提出を確定すると、受付期間内であってもオンラインで変更することはできません。変更をご希望の場合は、校舎へ直接ご連絡いただく必要があります。';
   const question=document.createElement('p');question.className='final-response-question';
   question.textContent=declined?'不参加での回答を確定しますか？':'提出を確定しますか？';
   description.append(warning,question);
@@ -547,7 +551,7 @@ function bind() {
         return;
       }
       if (a === 'edit') {
-        if (preference) {mode='home';render();return;}
+        if (preference && (preference.status!=='submitted'||!flexibleCanChange(data.phase,flexiblePublication,preference))) {mode='home';render();return;}
         selected = new Set(preference ? preference.candidateSlotIds : data.booking.wishes);
         remarks = (preference || data.booking).remarks ?? '';
         desiredCount = preference ? String(preference.desiredCount) : '';
@@ -600,7 +604,7 @@ function bind() {
           if (busy || !flexibleCountValid() || !flexibleCanChange(data.phase,flexiblePublication,preference)) return;
         }
         const done = await act(
-          preference ? 'preferenceSubmit' : (edit ? 'change' : 'submit'),
+          preference ? flexibleResponseAction(preference) : (edit ? 'change' : 'submit'),
           preference ? { candidateSlotIds: [...selected].sort(), desiredCount: Number(desiredCount), remarks, expectedRevision: preference.revision } : { slots: [...selected], remarks },
           edit ? '希望を変更しました。' : '希望日時を提出しました。',
         );
@@ -612,6 +616,7 @@ function bind() {
       }
       if (a === 'decline') {
         if (preference) {
+          if(preference.status==='declined')return;
           if (!(await confirmFirstResponse(true))) return;
           if (busy || !flexibleCanChange(data.phase,flexiblePublication,preference)) return;
         }

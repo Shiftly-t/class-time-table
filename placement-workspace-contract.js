@@ -30,6 +30,15 @@ export function quotaKey(list) {
 export function placementMutationResult(d,q) {
   const a=q.action;
   if (placementPublishBlocked(a)) return false;
+  if (['placementResubmissionGrantCandidate','placementResubmissionRevokeCandidate'].includes(a)) {
+    const grant=a==='placementResubmissionGrantCandidate';
+    return d?.ok===true&&d.status==='OFFLINE_CAMPUS_PREFERENCE'&&d.published===false&&
+      d.courseId===q.courseId&&d.studentId===q.studentId&&nat(q.expectedSourceRevision)&&
+      d.sourceRevision===q.expectedSourceRevision+1&&nat(q.expectedPreferenceRevision)&&
+      d.preference?.revision===q.expectedPreferenceRevision&&nat(q.expectedSubjectRevision)&&
+      d.subjectRevision===q.expectedSubjectRevision&&d.resubmission?.allowed===grant&&
+      (grant?d.resubmission.expiresAtMs===q.expiresAtMs:!Object.hasOwn(d.resubmission,'expiresAtMs'));
+  }
   if (a==='placementPreferenceSaveCandidate') {
     try {
       const p=d?.preference;

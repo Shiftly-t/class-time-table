@@ -764,3 +764,5 @@ td button {
 .campus-preference .slot input{width:20px;min-height:20px;flex:none;}
 .campus-preference .actions{flex-wrap:wrap;}
 .campus-preference .actions select{min-width:0;max-width:100%;}
+
+.flexible-resubmission-notice{border:1px solid #c4ded1;border-radius:12px;padding:16px;margin:14px 0;background:#f0f8f4;color:#23573e;overflow-wrap:anywhere;}.flexible-resubmission-notice h3{margin:0 0 8px;}.campus-grant{margin:14px 0;min-width:0;}.campus-grant input{max-width:100%;min-width:0;}

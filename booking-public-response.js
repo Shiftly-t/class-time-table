@@ -141,12 +141,34 @@ export function readFlexiblePublication(view,courseId) {
      published.length+cancellations.length>preference.desiredCount||
      (cancellations.length>0&&preference.status!=='submitted')||
      (snap.state==='pending'&&(published.length>0||changes.length>0||cancellations.length>0)))invalid();
-  return {state:snap.state,preference,published:published.map(x=>({slotId:x.slotId,subject:x.subject})),
+  const resubmission=readResubmission(snap.resubmission);
+  if(resubmission.allowed&&(snap.state!=='pending'||view.phase!=='open'||preference.status==='unanswered'))invalid();
+  return {state:snap.state,preference,...(snap.resubmission===undefined?{}:{resubmission}),published:published.map(x=>({slotId:x.slotId,subject:x.subject})),
     changes:changes.map(x=>({id:x.id,from:x.from,to:x.to,ack:x.ack})),
     ...(cancellations.length?{cancellations:cancellations.map(x=>({slotId:x.slotId,subject:x.subject}))}:{})};
 }
-export function flexibleCanChange(phase,publication,preference){
-  return phase==='open'&&publication?.state!=='published'&&preference?.status==='unanswered'&&preference.revision===0;
+export function readResubmission(value){
+  if(value===undefined)return {allowed:false};
+  if(!isRecord(value)||typeof value.allowed!=='boolean'||
+    (value.allowed&&!Number.isSafeInteger(value.expiresAtMs))||
+    (value.allowed&&(value.expiresAtMs<=0||value.expiresAtMs>8640000000000000))||
+    (!value.allowed&&Object.hasOwn(value,'expiresAtMs')))throw Error('再提出の許可情報を確認できません。');
+  return value.allowed?{allowed:true,expiresAtMs:value.expiresAtMs}:{allowed:false};
+}
+export function flexibleCanChange(phase,publication,preference,now=Date.now()){
+  if(phase!=='open'||publication?.state==='published'||!preference)return false;
+  if(preference.status==='unanswered'&&preference.revision===0)return true;
+  const grant=publication?.resubmission;
+  return publication?.state==='pending'&&['submitted','declined'].includes(preference.status)&&
+    preference.revision>0&&publication.preference?.revision===preference.revision&&
+    publication.preference?.status===preference.status&&grant?.allowed===true&&
+    Number.isSafeInteger(grant.expiresAtMs)&&now<=grant.expiresAtMs;
+}
+export function flexibleResponseAction(preference,decline=false){
+  if(decline){if(preference?.status==='declined')throw Error('既に不参加で回答済みです。');return 'preferenceDecline';}
+  if(preference?.status==='submitted')return 'preferenceChange';
+  if(['unanswered','declined'].includes(preference?.status))return 'preferenceSubmit';
+  throw Error('申し込み状態を確認してください。');
 }
 export function flexibleSlotLabel(slot,checked=false){
   if(checked)return '✓ 選択中';

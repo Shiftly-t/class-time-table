@@ -1,5 +1,5 @@
 import { placementWorkspaceAvailable, quotaKey, placementMutationResult } from './placement-workspace-contract.js';
-import { readPublicPreference } from './booking-public-response.js';
+import { readPublicPreference,readResubmission } from './booking-public-response.js';
 const nat=n=>Number.isSafeInteger(n)&&n>=0;
 const id=s=>typeof s==='string'&&/^[\w-]{1,150}$/.test(s);
 const ensure=v=>{if(!v)throw Error('申し込み内容または保存条件を確認してください。');};
@@ -10,7 +10,12 @@ export function parseCampusView(v,courseId,studentId){
   const quotas=JSON.parse(quotaKey(v.subjectCounts)).map(([subject,count])=>({subject,count}));
   ensure(quotas.reduce((n,x)=>n+x.count,0)<=preference.desiredCount&&
     (v.subjectRevision>0||quotas.length===0)&&(preference.revision>0||v.subjectRevision===0));
-  return {courseId,studentId,sourceRevision:v.sourceRevision,subjectRevision:v.subjectRevision,preference,subjectCounts:quotas};
+  const resubmission=readResubmission(v.resubmission);
+  const closingAtMs=v.closingAtMs??null;
+  ensure((closingAtMs===null||nat(closingAtMs))&&(v.resubmissionEligible===undefined||typeof v.resubmissionEligible==='boolean')&&
+    (!resubmission.allowed||(preference.revision>0&&v.subjectRevision===0&&nat(closingAtMs)&&resubmission.expiresAtMs<=closingAtMs)));
+  return {courseId,studentId,sourceRevision:v.sourceRevision,subjectRevision:v.subjectRevision,preference,subjectCounts:quotas,
+    resubmission,resubmissionEligible:v.resubmissionEligible===true,closingAtMs};
 }
 export function campusPayload(view,values){
   ensure(view&&id(view.courseId)&&id(view.studentId)&&['submitted','declined'].includes(values.status)&&
@@ -23,10 +28,27 @@ export function campusPayload(view,values){
     expectedPreferenceRevision:view.preference.revision,expectedSubjectRevision:view.subjectRevision,
     status:p.status,candidateSlotIds:[...p.candidateSlotIds].sort(),desiredCount:p.desiredCount,remarks:p.remarks.trim(),subjectCounts};
 }
+export function grantPayload(v,expiresAtMs,now=Date.now()){
+  ensure(v&&v.preference.revision>0&&v.subjectRevision===0&&v.resubmissionEligible&&!v.resubmission.allowed&&
+    nat(expiresAtMs)&&nat(v.closingAtMs)&&now<expiresAtMs&&expiresAtMs<=v.closingAtMs);
+  return {...grantScope(v),expiresAtMs};
+}
+function grantScope(v){
+  ensure(v&&v.preference.revision>0);
+  return {courseId:v.courseId,studentId:v.studentId,expectedSourceRevision:v.sourceRevision,
+    expectedPreferenceRevision:v.preference.revision,expectedSubjectRevision:v.subjectRevision};
+}
 export function createCampusController({api,courseId,isCurrent}){
   let view=null,studentId='';
   const live=()=>ensure(isCurrent());
+  async function grantMutation(action,payload){
+    live();view=null;const r=await api(action,payload);live();
+    ensure(placementMutationResult(r,{action,...payload})===true);
+    view=parseCampusView(r,courseId,payload.studentId);return view;
+  }
   return {get view(){return view;},get studentId(){return studentId;},clear(){view=null;studentId='';},
+    async grant(expiresAtMs){live();return grantMutation('placementResubmissionGrantCandidate',grantPayload(view,expiresAtMs));},
+    async revoke(){live();ensure(view?.resubmission.allowed);return grantMutation('placementResubmissionRevokeCandidate',grantScope(view));},
     async load(s){live();ensure(id(s));view=null;studentId=s;
       const r=await api('placementPreferenceViewCandidate',{courseId,studentId:s});live();ensure(studentId===s);
       view=parseCampusView(r,courseId,s);return view;},
@@ -40,18 +62,39 @@ const el=(d,t,s,cls)=>{const x=d.createElement(t);if(s!==undefined)x.textContent
 export function mountCampusPreference(root,{access,controller,guarded,roster,slots,onSaved,blocked}){
   if(!placementWorkspaceAvailable(access))return null;
   const doc=root.ownerDocument,panel=el(doc,'section',undefined,'panel campus-preference');
-  panel.id='campusPreference';panel.append(el(doc,'h2','申し込み内容の代理修正'),
+  panel.id='campusPreference';panel.append(el(doc,'h2','申し込み内容の変更管理'),
     el(doc,'p','保護者から連絡を受けた場合に使用します。配置下書きがある場合・公開済みの場合は変更できません。','muted'));
   const student=el(doc,'select');student.setAttribute('aria-label','代理修正する生徒');
   const opt=(select,value,label)=>{const n=el(doc,'option',label);n.value=value;select.append(n);};
   opt(student,'','生徒を選択');for(const st of roster)opt(student,st.id,st.name);
   student.value=controller.studentId;student.disabled=blocked;
   const load=el(doc,'button','申し込みを読み込む','secondary');load.type='button';load.disabled=blocked||!student.value;
-  student.addEventListener('change',()=>{controller.clear();load.disabled=blocked||!student.value;panel.querySelector('form')?.remove();});
+  student.addEventListener('change',()=>{controller.clear();load.disabled=blocked||!student.value;panel.querySelector('form')?.remove();panel.querySelector('.campus-grant')?.remove();});
   load.addEventListener('click',()=>guarded('申し込み取得',()=>controller.load(student.value)));
   const row=el(doc,'div',undefined,'actions');row.append(student,load);panel.append(row);
   const v=controller.view;if(!v||v.studentId!==student.value)return panel;
   const p=v.preference,form=el(doc,'form');
+  const grantBox=el(doc,'section',undefined,'campus-grant panel');
+  grantBox.append(el(doc,'h3','保護者による再提出を許可する'));
+  const dateText=ms=>new Date(ms).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+  if(v.resubmission.allowed){
+    grantBox.append(el(doc,'p','再提出許可中：'+dateText(v.resubmission.expiresAtMs)+'まで'));
+    const revoke=el(doc,'button','再提出許可を取り消す','secondary');revoke.type='button';revoke.disabled=blocked;
+    revoke.addEventListener('click',()=>{if(doc.defaultView.confirm('再提出の許可を取り消しますか？'))guarded('再提出許可取消',()=>controller.revoke());});grantBox.append(revoke);
+  }else if(v.resubmissionEligible&&v.closingAtMs>Date.now()){
+    grantBox.append(el(doc,'p','対象生徒のみ、受付締切までの指定期限内に1回再提出できます。再提出しなければ以前の回答が保持されます。','muted'));
+    const label=el(doc,'label','再提出期限（日本時間）','field'),expiry=el(doc,'input');expiry.type='datetime-local';
+    const local=ms=>new Date(ms+9*3600000).toISOString().slice(0,16);
+    expiry.max=local(v.closingAtMs);expiry.value=expiry.max;expiry.disabled=blocked;label.append(expiry);grantBox.append(label);
+    const grant=el(doc,'button','この生徒の再提出を許可する','primary');grant.type='button';grant.disabled=blocked;
+    const message=el(doc,'p',undefined,'muted');message.setAttribute('role','status');
+    grant.addEventListener('click',()=>{try{
+      const ms=Date.parse(expiry.value+':00+09:00');grantPayload(v,ms);
+      if(doc.defaultView.confirm('この生徒に1回限りの再提出を許可しますか？'))guarded('再提出許可',()=>controller.grant(ms));
+    }catch(e){message.textContent='受付締切までの有効な期限を指定してください。';}});
+    grantBox.append(grant,message);
+  }else grantBox.append(el(doc,'p','現在は再提出を許可できません。必要な変更は校舎で代理修正してください。','muted'));
+  panel.append(grantBox);form.append(el(doc,'h3','校舎で代理修正する'));
   form.append(el(doc,'p','現在の回答：'+({unanswered:'未回答',submitted:'参加・提出済み',declined:'不参加'}[p.status])));
   const label=(title,input)=>{const l=el(doc,'label',title,'field');l.append(input);form.append(l);};
   const status=el(doc,'select');opt(status,'submitted','参加');opt(status,'declined','不参加');status.value=p.status==='declined'?'declined':'submitted';status.disabled=blocked;label('参加区分',status);
