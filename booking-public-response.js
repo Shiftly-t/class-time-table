@@ -111,8 +111,10 @@ export function readFlexiblePublication(view,courseId) {
   const invalid=()=>{throw Error('講習の確定情報を確認できません。教室へお問い合わせください。');};
   const b=view.booking;
   const combined=Object.hasOwn(view,'flexiblePublication');
+  const cancellations=b?.cancellations===undefined?[]:b.cancellations;
+  if(!Array.isArray(cancellations)||cancellations.length>200)invalid();
   if(!combined){
-    if((b?.published?.length||0)>0 || (b?.confirmedCount||0)>0 || (b?.wishes?.length||0)>0 || (b?.changes?.length||0)>0) invalid();
+    if((b?.published?.length||0)>0 || (b?.confirmedCount||0)>0 || (b?.wishes?.length||0)>0 || (b?.changes?.length||0)>0 || cancellations.length>0) invalid();
     return null;
   }
   const snap=view.flexiblePublication;
@@ -135,9 +137,13 @@ export function readFlexiblePublication(view,courseId) {
      new Set(changes.map(x=>x.id)).size!==changes.length||
      b.confirmedCount!==published.length||published.length>preference.desiredCount||
      (published.length>0&&(b.status!=='submitted'||preference.status!=='submitted'))||
-     (snap.state==='pending'&&(published.length>0||changes.length>0)))invalid();
+     cancellations.some(x=>!isRecord(x)||!validSlot(x.slotId)||typeof x.subject!=='string'||!x.subject.trim()||x.subject.length>80)||
+     published.length+cancellations.length>preference.desiredCount||
+     (cancellations.length>0&&preference.status!=='submitted')||
+     (snap.state==='pending'&&(published.length>0||changes.length>0||cancellations.length>0)))invalid();
   return {state:snap.state,preference,published:published.map(x=>({slotId:x.slotId,subject:x.subject})),
-    changes:changes.map(x=>({id:x.id,from:x.from,to:x.to,ack:x.ack}))};
+    changes:changes.map(x=>({id:x.id,from:x.from,to:x.to,ack:x.ack})),
+    ...(cancellations.length?{cancellations:cancellations.map(x=>({slotId:x.slotId,subject:x.subject}))}:{})};
 }
 export function flexibleCanChange(phase,publication){
   return phase==='open'&&publication?.state!=='published';
@@ -146,4 +152,11 @@ export function flexibleSlotLabel(slot,checked=false){
   if(checked)return '✓ 選択中';
   if(slot?.disabled)return '休講';
   return Number.isSafeInteger(slot?.remaining)&&slot.remaining>0?'選択可能':'空きなし';
+}
+
+export function flexiblePublicationCounts(publication) {
+  if(publication?.state!=='published')throw Error('公開済み情報がありません。');
+  const desired=publication.preference.desiredCount,published=publication.published.length,cancelled=(publication.cancellations||[]).length;
+  if(![desired,published,cancelled].every(isConfirmedCount)||published+cancelled>desired)throw Error('講習の確定情報を確認できません。');
+  return {desired,published,cancelled,missing:desired-published-cancelled};
 }

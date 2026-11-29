@@ -3,7 +3,7 @@ import {
   getFunctions,
   httpsCallable,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-functions.js';
-import { readPublicBookingView, readPublicPreference, readFlexiblePublication, flexibleCanChange, flexibleSlotLabel } from './booking-public-response.js';
+import { readPublicBookingView, readPublicPreference, readFlexiblePublication, flexibleCanChange, flexibleSlotLabel, flexiblePublicationCounts } from './booking-public-response.js';
 import { createBookingTransport } from './booking-transport.js';
 import { groupPublishedLessons } from './published-lesson-groups.js';
 import * as config from './config.js';
@@ -338,15 +338,18 @@ function flexiblePublished() {
   const p=preference,b=flexiblePublication;
   if(p.status==='declined')return '<div class="notice">不参加で回答済みです。</div>';
   if(p.status==='unanswered')return '<div class="notice">受付は終了しました。受講については教室へお問い合わせください。</div>';
-  const count=b.published.length,missing=p.desiredCount-count;
+  const {published:count,cancelled,missing}=flexiblePublicationCounts(b);
   let h='<div class="divider"></div><h2>公開済みの授業日程</h2>'+
     '<div class="statrow"><div class="stat"><strong>'+p.desiredCount+'</strong><small>希望受講コマ</small></div>'+
     '<div class="stat"><strong>'+count+'</strong><small>公開済みコマ</small></div>'+
-    '<div class="stat"><strong>'+missing+'</strong><small>未確定コマ</small></div></div>';
+    '<div class="stat"><strong>'+missing+'</strong><small>未確定コマ</small></div>'+
+    (cancelled?'<div class="stat"><strong>'+cancelled+'</strong><small>取消済みコマ</small></div>':'')+'</div>';
   if(missing)h+='<div class="notice">ご希望のコマ数に対して、公開されていない授業が'+missing+'コマあります。詳しくは教室へお問い合わせください。</div>';
   if(count)h+='<div class="actions">'+btn('showList','一覧表示',calendarMode==='list'?'primary':'secondary')+btn('showCalendar','カレンダー表示',calendarMode==='calendar'?'primary':'secondary')+'</div>'+
     flexiblePublishedSchedule(calendarMode);
   else h+='<p class="muted">現在、公開された授業はありません。</p>';
+  if(cancelled)h+='<section class="published-cancellation-notice"><h3>授業取消のお知らせ</h3><p>以下の授業は取り消されました。現在の授業日程には含まれていません。</p><ul class="entrylist">'+
+    b.cancellations.map(x=>'<li><strong>'+esc(label(x.slotId))+'</strong><br>教科：'+esc(x.subject)+' <span class="published-cancelled-label">取消済み</span></li>').join('')+'</ul></section>';
   h+='<details><summary>提出した受講可能日時（'+p.candidateSlotIds.length+'候補）</summary>'+lis(p.candidateSlotIds)+'</details>';
   const pending=b.changes.filter(x=>!x.ack);
   if(pending.length)h+='<h2>授業変更のお知らせ</h2>'+pending.map(x=>'<div class="notice"><strong>変更前：</strong>'+esc(label(x.from))+'<br><strong>変更後：</strong>'+esc(label(x.to))+'<div class="actions">'+btn('ack:'+x.id,'変更内容を確認しました','primary')+'</div></div>').join('');
