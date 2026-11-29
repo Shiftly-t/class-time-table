@@ -486,11 +486,14 @@ function qrStudentDetail() {
     b("getQr", "現在のQRを印刷") + b("issue", "初回QR発行") + b("reissue", "QRを再発行", "danger") +
     '</div></section>';
 }
-function listStudents() {
-  const rows = roster.filter(
+function filteredStudents() {
+  return roster.filter(
     (r) => (filter === 'all' || status(r) === filter) && (!search || r.name.includes(search)),
   );
-  return `<section class="panel"><div class="row"><div><h2>${tab === 'qr' ? '生徒別QR管理' : '生徒別の提出状況'}</h2><p class="muted">${tab === 'qr' ? '対象生徒を選択してQR発行・再発行・印刷を行います。' : '未回答と不参加は分けて表示。数字は「確定 / 希望」コマ数。'}</p></div>${b('printAll', '全生徒のQRを一括印刷', 'secondary')}</div><div class="toolbar"><label class="field">氏名検索<input id="search" type="search" placeholder="生徒名で検索" value="${esc(search)}"></label><label class="field">状況で絞り込み<select id="filter">${['all', '未回答', '提出済み', '一部確定', '確定済み', '不参加'].map((x) => `<option value="${x}" ${filter === x ? 'selected' : ''}>${x === 'all' ? 'すべて' : x}</option>`).join('')}</select></label></div><div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>生徒</th><th>状況</th><th>希望</th><th>確定</th><th>詳細</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${badge(status(r))}</td><td>${r.status === 'declined' ? '—' : r.wishes}</td><td>${r.status === 'declined' ? '—' : r.confirmed}</td><td>${b('student:' + r.id, tab === 'qr' ? 'QR管理を開く' : '希望日時を見る', 'secondary')}</td></tr>`).join('') || '<tr><td colspan="5">対象の生徒はいません。</td></tr>'}</tbody></table></div></section>${detail ? (tab === 'qr' ? qrStudentDetail() : studentDetail()) : ''}`;
+}
+function listStudents() {
+  const rows = filteredStudents();
+  return `<section class="panel"><div class="row"><div><h2>${tab === 'qr' ? '生徒別QR管理' : '生徒別の提出状況'}</h2><p class="muted">${tab === 'qr' ? '対象生徒を選択してQR発行・再発行・印刷を行います。' : '未回答と不参加は分けて表示。数字は「確定 / 希望」コマ数。'}</p></div>${b('printAll', '全生徒のQRを一括印刷', 'secondary')}</div><div class="toolbar"><label class="field">氏名検索<input id="search" type="search" placeholder="生徒名で検索" value="${esc(search)}"></label><label class="field">状況で絞り込み<select id="filter">${['all', '未回答', '提出済み', '一部確定', '確定済み', '不参加'].map((x) => `<option value="${x}" ${filter === x ? 'selected' : ''}>${x === 'all' ? 'すべて' : x}</option>`).join('')}</select></label></div>${tab === 'qr' ? `<div class="noticebox" style="margin-top:14px"><strong>表示中の対象：${rows.length}名／全${roster.length}名</strong><p class="muted">氏名・提出状況で絞り込んだ生徒だけを印刷できます。未発行のQRは初回発行されます。発行済みのQRは再発行しません。</p>${b('printFiltered', '表示中の生徒のQRを一括印刷', 'primary', rows.length ? '' : 'disabled')}</div>` : ''}<div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>生徒</th><th>状況</th><th>希望</th><th>確定</th><th>詳細</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${badge(status(r))}</td><td>${r.status === 'declined' ? '—' : r.wishes}</td><td>${r.status === 'declined' ? '—' : r.confirmed}</td><td>${b('student:' + r.id, tab === 'qr' ? 'QR管理を開く' : '希望日時を見る', 'secondary')}</td></tr>`).join('') || '<tr><td colspan="5">対象の生徒はいません。</td></tr>'}</tbody></table></div></section>${detail ? (tab === 'qr' ? qrStudentDetail() : studentDetail()) : ''}`;
 }
 function listDates() {
   return `<section class="panel"><h2>日時ごとの希望状況</h2><p class="muted">各コマに希望している生徒名と確定状況を表示します。</p>${datesSummary()}</section>`;
@@ -790,17 +793,22 @@ async function qrAction(action) {
   );
   if (result && epoch === authEpoch) printAll([result]);
 }
-async function bulkPrint() {
+async function bulkPrint(rows = roster, label = '全生徒のQRを取得') {
   const epoch = authEpoch;
+  const targetCourseId = courseId;
+  const ids = [...new Set(rows.map((row) => row.id))];
+  if (!ids.length) return;
+  closePrintWindow();
   clearPrintPreparation();
-  const items = await guarded('全生徒のQRを取得', async () => {
+  const items = await guarded(label, async () => {
     const all = [];
-    for (const r of roster) {
+    for (const id of ids) {
+      if (epoch !== authEpoch || !authorized || targetCourseId !== courseId) return null;
       try {
-        all.push(await api('getQr', { studentId: r.id }));
+        all.push(await api('getQr', { courseId: targetCourseId, studentId: id }));
       } catch (e) {
         if (String(e?.code || '').replace(/^functions\//, '') !== 'not-found') throw e;
-        all.push(await api('issue', { studentId: r.id }));
+        all.push(await api('issue', { courseId: targetCourseId, studentId: id }));
       }
     }
     return all.map(preparePrintItem);
@@ -829,6 +837,16 @@ async function runAction(a) {
   if (a === 'printAll') {
     await bulkPrint();
     return;
+  }
+  if (a === 'printFiltered' && tab === 'qr') {
+    const rows = filteredStudents();
+    if (!rows.length) return;
+    return confirmAction(
+      '表示中の生徒のQRを印刷しますか？',
+      rows.length + '名分を準備します。未発行のQRは初回発行し、発行済みのQRは変更しません。',
+      () => bulkPrint(rows, '表示中の生徒のQRを取得'),
+      { yesLabel: '印刷準備', yesClass: 'primary' },
+    );
   }
   if (a === 'issue') {
     await qrAction('issue');
