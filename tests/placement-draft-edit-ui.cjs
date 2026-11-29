@@ -9,7 +9,11 @@ function fixture(){let rev=3,draft=1,rows=[row],manualLocks=[],fixed=[],stale=fa
   if(a==='placementStateCandidate')return state();if(a==='placementDraftViewCandidate')return detail();
   if(a==='placementInputCandidate')return {sourceRevision:rev,raw:{courseId:c,students}};
   assert.equal(q.expectedSourceRevision,rev);assert.equal(q.expectedDraftRevision,draft);
-  if(a==='placementEditCandidate')rows=[...rows.filter(r=>!q.remove.some(x=>JSON.stringify(x)===JSON.stringify(r))),...q.add];
+  if(a==='placementEditCandidate'){
+   const sameAssignment=(a,b)=>['studentId','slotId','teacherUid','subject'].every(k=>a[k]===b[k]);
+   for(const target of q.remove)assert.equal(rows.filter(r=>sameAssignment(r,target)).length,1,'remove must identify exactly one existing assignment');
+   rows=[...rows.filter(r=>!q.remove.some(x=>sameAssignment(x,r))),...q.add];
+  }
   if(a==='placementLocksCandidate')manualLocks=q.lock;
   if(a==='placementRebindCandidate'){assert.equal(q.expectedStoredSourceRevision,rev-1);assert.equal(q.confirmUnchangedSnapshot,true);stale=false;}
   rev++;draft++;return {};
