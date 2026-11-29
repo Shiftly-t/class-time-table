@@ -36,13 +36,19 @@ export function placementMutationResult(d,q) {
       d.courseId===q.courseId&&d.studentId===q.studentId&&nat(q.expectedSourceRevision)&&
       d.sourceRevision===q.expectedSourceRevision+1&&nat(q.expectedPreferenceRevision)&&
       d.preference?.revision===q.expectedPreferenceRevision&&nat(q.expectedSubjectRevision)&&
-      d.subjectRevision===q.expectedSubjectRevision&&d.resubmission?.allowed===grant&&
+      d.subjectRevision===q.expectedSubjectRevision&&!Object.hasOwn(d,'draftRevision')&&d.resubmission?.allowed===grant&&
       (grant?d.resubmission.expiresAtMs===q.expiresAtMs:!Object.hasOwn(d.resubmission,'expiresAtMs'));
   }
   if (a==='placementPreferenceSaveCandidate') {
     try {
       const p=d?.preference;
-      return d?.ok===true&&d.status==='OFFLINE_CAMPUS_PREFERENCE'&&d.published===false&&
+      const draftCorrection=Object.hasOwn(q,'expectedDraftRevision')||Object.hasOwn(q,'confirmDraftCorrection');
+      const draftMatches=draftCorrection
+        ? nat(q.expectedDraftRevision)&&q.expectedDraftRevision>0&&q.confirmDraftCorrection===true&&
+          d?.draftRevision===q.expectedDraftRevision+1&&d.resubmission?.allowed===false&&d.resubmissionEligible===false&&
+          !!d.draftSummary&&typeof d.draftSummary==='object'&&!Array.isArray(d.draftSummary)
+        : !!d&&!Object.hasOwn(d,'draftRevision')&&!Object.hasOwn(d,'draftSummary');
+      return draftMatches&&d?.ok===true&&d.status==='OFFLINE_CAMPUS_PREFERENCE'&&d.published===false&&
         d.courseId===q.courseId&&d.studentId===q.studentId&&
         nat(q.expectedSourceRevision)&&d.sourceRevision===q.expectedSourceRevision+1&&
         nat(q.expectedPreferenceRevision)&&p?.revision===q.expectedPreferenceRevision+1&&

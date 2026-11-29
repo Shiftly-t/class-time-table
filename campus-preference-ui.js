@@ -14,8 +14,11 @@ export function parseCampusView(v,courseId,studentId){
   const closingAtMs=v.closingAtMs??null;
   ensure((closingAtMs===null||nat(closingAtMs))&&(v.resubmissionEligible===undefined||typeof v.resubmissionEligible==='boolean')&&
     (!resubmission.allowed||(preference.revision>0&&v.subjectRevision===0&&nat(closingAtMs)&&resubmission.expiresAtMs<=closingAtMs)));
+  const hasDraft=Object.hasOwn(v,'draftRevision');
+  ensure(!hasDraft||(nat(v.draftRevision)&&v.draftRevision>0&&!resubmission.allowed&&v.resubmissionEligible===false));
   return {courseId,studentId,sourceRevision:v.sourceRevision,subjectRevision:v.subjectRevision,preference,subjectCounts:quotas,
-    resubmission,resubmissionEligible:v.resubmissionEligible===true,closingAtMs};
+    resubmission,resubmissionEligible:v.resubmissionEligible===true,closingAtMs,
+    ...(hasDraft?{draftRevision:v.draftRevision}:{})};
 }
 export function campusPayload(view,values){
   ensure(view&&id(view.courseId)&&id(view.studentId)&&['submitted','declined'].includes(values.status)&&
@@ -24,7 +27,10 @@ export function campusPayload(view,values){
     candidateSlotIds:values.candidateSlotIds,desiredCount:values.desiredCount,remarks:values.remarks}},view.courseId);
   const subjectCounts=JSON.parse(quotaKey(values.subjectCounts)).map(([subject,count])=>({subject,count}));
   ensure(subjectCounts.reduce((n,x)=>n+x.count,0)<=p.desiredCount);
+  const hasDraft=Object.hasOwn(view,'draftRevision');
+  ensure(hasDraft?(nat(view.draftRevision)&&view.draftRevision>0&&values.confirmDraftCorrection===true):!Object.hasOwn(values,'confirmDraftCorrection'));
   return {courseId:view.courseId,studentId:view.studentId,expectedSourceRevision:view.sourceRevision,
+    ...(hasDraft?{expectedDraftRevision:view.draftRevision,confirmDraftCorrection:true}:{}),
     expectedPreferenceRevision:view.preference.revision,expectedSubjectRevision:view.subjectRevision,
     status:p.status,candidateSlotIds:[...p.candidateSlotIds].sort(),desiredCount:p.desiredCount,remarks:p.remarks.trim(),subjectCounts};
 }
@@ -34,7 +40,7 @@ export function grantPayload(v,expiresAtMs,now=Date.now()){
   return {...grantScope(v),expiresAtMs};
 }
 function grantScope(v){
-  ensure(v&&v.preference.revision>0);
+  ensure(v&&v.preference.revision>0&&!Object.hasOwn(v,'draftRevision'));
   return {courseId:v.courseId,studentId:v.studentId,expectedSourceRevision:v.sourceRevision,
     expectedPreferenceRevision:v.preference.revision,expectedSubjectRevision:v.subjectRevision};
 }
@@ -63,7 +69,7 @@ export function mountCampusPreference(root,{access,controller,guarded,roster,slo
   if(!placementWorkspaceAvailable(access))return null;
   const doc=root.ownerDocument,panel=el(doc,'section',undefined,'panel campus-preference');
   panel.id='campusPreference';panel.append(el(doc,'h2','申し込み内容の変更管理'),
-    el(doc,'p','保護者から連絡を受けた場合に使用します。配置下書きがある場合・公開済みの場合は変更できません。','muted'));
+    el(doc,'p','保護者から連絡を受けた場合に使用します。配置下書きがある場合は、対象生徒の再配置も確認して保存します。公開済みの授業は正式な時間割変更から操作してください。','muted'));
   const student=el(doc,'select');student.setAttribute('aria-label','代理修正する生徒');
   const opt=(select,value,label)=>{const n=el(doc,'option',label);n.value=value;select.append(n);};
   opt(student,'','生徒を選択');for(const st of roster)opt(student,st.id,st.name);
@@ -73,7 +79,8 @@ export function mountCampusPreference(root,{access,controller,guarded,roster,slo
   load.addEventListener('click',()=>guarded('申し込み取得',()=>controller.load(student.value)));
   const row=el(doc,'div',undefined,'actions');row.append(student,load);panel.append(row);
   const v=controller.view;if(!v||v.studentId!==student.value)return panel;
-  const p=v.preference,form=el(doc,'form');
+  const p=v.preference,form=el(doc,'form'),hasDraft=Object.hasOwn(v,'draftRevision');
+  if(hasDraft){const warning=el(doc,'p','配置下書きがあります。変更する生徒の授業のみ再配置します。他の生徒・固定済み授業・既存の定員例外は保持されます。安全に再配置できない場合は保存されません。','muted');warning.setAttribute('role','status');panel.append(warning);}
   const grantBox=el(doc,'section',undefined,'campus-grant panel');
   grantBox.append(el(doc,'h3','保護者による再提出を許可する'));
   const dateText=ms=>new Date(ms).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
@@ -120,8 +127,14 @@ export function mountCampusPreference(root,{access,controller,guarded,roster,slo
     try{const decline=status.value==='declined';ensure(decline||!boxes.some(x=>x.cb.checked&&x.unavailable));
       const subjectCounts=decline?[]:quota.value.split(/\r?\n/).filter(x=>x.trim()).map(line=>{const m=/^(.+?)[:：]([0-9]+)$/.exec(line.trim());ensure(m);return {subject:m[1].trim(),count:Number(m[2])};});
       const values={status:status.value,candidateSlotIds:decline?[]:boxes.filter(x=>x.cb.checked).map(x=>x.cb.value),desiredCount:decline?0:Number(count.value),remarks:remarks.value,subjectCounts};
-      campusPayload(v,values);
-      if(!doc.defaultView.confirm('保護者から連絡を受けた内容で申し込みを更新しますか？'))return;
+      if(hasDraft){
+        campusPayload(v,{...values,confirmDraftCorrection:true});
+        if(!doc.defaultView.confirm('申し込み内容を変更し、この生徒の配置下書きを同時に再調整しますか？ 他の生徒・固定済み授業は保持します。'))return;
+        values.confirmDraftCorrection=true;
+      }else{
+        campusPayload(v,values);
+        if(!doc.defaultView.confirm('保護者から連絡を受けた内容で申し込みを更新しますか？'))return;
+      }
       guarded('代理修正保存',async()=>{await controller.save(values);await onSaved();});
     }catch(e){note.textContent=e.message+' 利用できない枠は解除し、科目別希望数と合計を確認してください。';}
   });panel.append(form);return panel;
