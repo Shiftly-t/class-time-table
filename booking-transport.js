@@ -1,3 +1,5 @@
+import { readPublicPreference } from './booking-public-response.js';
+
 // Shared booking RPC safety. Never persist QR credentials or blindly resend an
 // uncertain mutation: legacy endpoints may ignore requestId entirely.
 const READS = new Set([
@@ -5,6 +7,7 @@ const READS = new Set([
   'inspectRestoreJob',
   'planBatchedRestore',
   'view',
+  'preferenceView',
   'courses',
   'getSettings',
   'slots',
@@ -37,8 +40,22 @@ const definite = new Set([
 const blocked = (message) => Object.assign(Error(message), { code: 'booking/result-unconfirmed' });
 // A resolved callable alone does not prove that its expected mutation completed.
 // Keep both the deployed booking contract and the migrated seasonal contract.
-const confirmedMutation = (response) => {
+const confirmedMutation = (response, request) => {
   const d = response?.data;
+  if (['preferenceSubmit', 'preferenceChange', 'preferenceDecline'].includes(request.action)) {
+    try {
+      const p = readPublicPreference(d, request.courseId);
+      const declined = request.action === 'preferenceDecline';
+      const expected = declined ? [] : [...request.candidateSlotIds].sort();
+      return p.revision === request.expectedRevision + 1 &&
+        p.status === (declined ? 'declined' : 'submitted') &&
+        p.desiredCount === (declined ? 0 : request.desiredCount) &&
+        p.remarks === (request.remarks || '').trim() &&
+        JSON.stringify([...p.candidateSlotIds].sort()) === JSON.stringify(expected);
+    } catch {
+      return false;
+    }
+  }
   if (d?.protocolVersion === 3)
     return (
       d.ok !== false &&
@@ -103,7 +120,7 @@ export function createBookingTransport({ call, getSession, newRequestId = () => 
         const response = await call(operation?.body || fields);
         check(epoch);
         if (operation) {
-          if (!confirmedMutation(response))
+          if (!confirmedMutation(response, operation.body))
             throw blocked(
               '保存結果を確認できません。「送信結果を確認」を使い、同じ処理を繰り返さないでください。',
             );
