@@ -39,6 +39,8 @@ let courses = [],
   roster = [],
   demand = [],
   teachers = [],
+  subjectEnabled = false,
+  subjectProfile = null,
   detail = null,
   studentId = '',
   search = '',
@@ -76,6 +78,8 @@ function clearPrivateState() {
   roster = [];
   demand = [];
   teachers = [];
+  subjectEnabled = false;
+  subjectProfile = null;
   detail = null;
   studentId = '';
   search = '';
@@ -421,6 +425,8 @@ async function reloadCourse(nextCourseId = courseId, nextStudentId = studentId) 
   roster = nextRows;
   demand = nextSlots;
   teachers = nextTeacherRows;
+  subjectEnabled = nextTeachers.teacherSubjectSettingsEnabled === true;
+  subjectProfile = null;
   studentId = selectedStudentId;
   detail = nextDetail;
 }
@@ -458,7 +464,7 @@ function setup() {
 }
 function controls() {
   return `<section class="panel"><div class="row"><div><h2>管理する講習</h2><p class="muted">必要な講習を選択してください。</p></div><span class="badge ${settings?.enabled ? 'ok' : 'gray'}">${settings?.enabled ? '予約枠同期済み' : '準備中'}</span></div><label class="field">講習を選択<select id="courseSelect">${courses.map((c) => `<option value="${esc(c.id)}" ${c.id === courseId ? 'selected' : ''}>${esc(datedCourseName(c.name, c.startDate))}　${esc(c.startDate)}〜${esc(c.endDate)}</option>`).join('')}</select></label><nav aria-label="講習予約メニュー">
-<div class="actions">${bookingTab('dashboard', 'ダッシュボード')}${bookingTab('qr', 'QR管理')}${bookingTab('settings', '受付管理')}${bookingTab('students', '生徒別希望一覧')}${bookingTab('dates', '日時別希望一覧')}${bookingTab('capacity', '定員・空き枠')}${bookingTab('teachers', '講師の担当上限')}</div>
+<div class="actions">${bookingTab('dashboard', 'ダッシュボード')}${bookingTab('qr', 'QR管理')}${bookingTab('settings', '受付管理')}${bookingTab('students', '生徒別希望一覧')}${bookingTab('dates', '日時別希望一覧')}${bookingTab('capacity', '定員・空き枠')}${bookingTab('teachers', '講師の担当上限')}${bookingTab('subjects', '担当可能科目')}</div>
 <details style="margin-top:14px"><summary>今後追加する機能（準備中）</summary><p class="muted">自動配置・配置エディター・一括確定／公開・最適化設定は後続工程で追加します。現在の個別確定・公開は生徒別希望一覧から利用できます。</p></details></nav></section>`;
 }
 function bookingTab(key, label) {
@@ -518,6 +524,35 @@ function teacherLimits() {
   return `<section class="panel"><h2>講師の勤務希望と担当上限</h2><p class="muted">講師1人最大2人。人数はここでは変更できません。既存の制限がある場合は管理担当者へ確認してください。</p>${teachers.map((t) => `<div class="noticebox"><strong>${esc(t.name)}</strong><p>勤務希望 ${esc(t.slots.length)}コマ</p></div>`).join('')}</section>`;
 }
 
+const basicSubjects = ['国語','数学・算数','英語','理科','社会'];
+function parseSubjectProfile(value, teacherUid) {
+  const p = value?.setting;
+  if (value?.teacherUid !== teacherUid || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
+      typeof value.configured !== 'boolean' || value.configured !== (value.revision > 0) ||
+      !p || !['all','custom','none'].includes(p.mode) || !Array.isArray(p.subjects) ||
+      p.subjects.length > 50 || p.subjects.some(x => typeof x !== 'string' || !x.trim() || x.length > 80 || /[\x00-\x1f\x7f]/u.test(x)) ||
+      new Set(p.subjects).size !== p.subjects.length || (p.mode === 'custom') !== (p.subjects.length > 0) ||
+      (!value.configured && p.mode !== 'all'))
+    throw new Error('担当可能科目の応答が不正です。');
+  return {teacherUid, revision:value.revision, configured:value.configured, setting:{mode:p.mode,subjects:[...p.subjects]}};
+}
+function teacherSubjectPanel() {
+  const heading = '<section class="panel"><h2>担当可能科目の設定</h2><p class="muted">講師単位で保存し、次回以降の講習にも適用します。未設定の場合は全科目担当可能です。通常授業の担当設定は変更しません。</p>';
+  if (!subjectEnabled) return heading + '<div class="noticebox">準備中：担当可能科目の設定APIはまだ有効になっていません。</div></section>';
+  const profile = subjectProfile;
+  const teacher = teachers.find(t => t.id === profile?.teacherUid);
+  const list = teachers.map(t => '<div class="noticebox"><div class="row"><strong>' + esc(t.name) + '</strong>' + b('subjectTeacher:' + t.id,'設定を開く') + '</div></div>').join('');
+  if (!teacher || !profile) return heading + (list || '<p>対象講師がいません。</p>') + '</section>';
+  const p = profile.setting;
+  const extras = p.subjects.filter(x => !basicSubjects.includes(x));
+  return heading + '<form id="subjectSettingsForm"><div class="noticebox"><h3>' + esc(teacher.name) + ' の設定</h3><p>' +
+    (profile.configured ? '設定済み' : '未設定（初期状態）') + '</p><label class="field">担当範囲<select name="subjectMode">' +
+    [['all','全科目担当可能'],['custom','担当可能科目を指定'],['none','自動配置の対象外']].map(([v,l]) => '<option value="' + v + '"' + (v===p.mode?' selected':'') + '>' + l + '</option>').join('') +
+    '</select></label><fieldset id="subjectChoices"' + (p.mode==='custom'?'':' hidden disabled') + '><legend>担当可能科目</legend>' +
+    basicSubjects.map(x=>'<label class="field"><span><input type="checkbox" name="basicSubject" value="' + esc(x) + '"' + (p.subjects.includes(x)?' checked':'') + '> ' + esc(x) + '</span></label>').join('') +
+    '<label class="field">その他の科目（1行に1科目）<textarea name="extraSubjects" maxlength="4050">' + esc(extras.join('\n')) + '</textarea></label></fieldset>' +
+    '<div class="actions">' + b('subjectClose','戻る') + '<button type="submit" class="primary">担当可能科目を保存</button></div></div></form></section>';
+}
 function teacherOptions(slotId, selected = '') {
   const m = /__(\d{4}-\d{2}-\d{2})__(\d+)$/.exec(slotId),
     need = m ? m[1] + '_' + m[2] : '';
@@ -627,7 +662,7 @@ function render() {
           ? capacity()
           : tab === 'teachers'
             ? teacherLimits()
-            : setup()) +
+            : tab === 'subjects' ? teacherSubjectPanel() : setup()) +
     ((tab === 'students' || tab === 'dashboard') && studentId && ['published', 'unpublished'].includes(editorMode)
       ? editPublished(editorKey)
       : (tab === 'students' || tab === 'dashboard') && studentId && editorMode === 'admin'
@@ -819,7 +854,22 @@ async function runAction(a) {
   if (!canInteract()) return;
   if (a.startsWith('tab:')) {
     tab = a.slice(4);
+    subjectProfile = null;
     editorMode = '';
+    render();
+    return;
+  }
+  if (a.startsWith('subjectTeacher:') && tab === 'subjects' && subjectEnabled) {
+    const teacherUid = a.slice('subjectTeacher:'.length);
+    if (!teachers.some(t=>t.id===teacherUid)) return;
+    subjectProfile = null;
+    await guarded('担当可能科目を取得', async () => {
+      subjectProfile = parseSubjectProfile(await api('teacherSubjectView',{teacherUid}),teacherUid);
+    });
+    return;
+  }
+  if (a === 'subjectClose') {
+    subjectProfile = null;
     render();
     return;
   }
@@ -1037,6 +1087,34 @@ function wire() {
       $('search')?.focus();
       $('search')?.setSelectionRange(search.length, search.length);
     });
+  const subjectForm = $('subjectSettingsForm');
+  if (subjectForm) {
+    const modeSelect = subjectForm.elements.subjectMode;
+    const choices = $('subjectChoices');
+    modeSelect.addEventListener('change', () => {
+      choices.hidden = choices.disabled = modeSelect.value !== 'custom';
+    });
+    subjectForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (!canInteract() || !subjectEnabled || !subjectProfile || !subjectForm.isConnected) return;
+      const profile = subjectProfile;
+      const fields = new FormData(subjectForm);
+      const mode = fields.get('subjectMode');
+      const subjects = mode === 'custom' ? [...new Set([...fields.getAll('basicSubject'), ...String(fields.get('extraSubjects') || '').split(/\r?\n/).map(x=>x.trim()).filter(Boolean)])] : [];
+      if (!['all','custom','none'].includes(mode) || (mode === 'custom' && !subjects.length) || subjects.length > 50 || subjects.some(x=>x.length>80)) {
+        note('担当可能科目を1〜50件、各80文字以内で指定してください。', true);
+        return;
+      }
+      await guarded('担当可能科目を保存', async () => {
+        subjectProfile = null;
+        const saved = await api('teacherSubjectSave',{teacherUid:profile.teacherUid,expectedRevision:profile.revision,setting:{mode,subjects}});
+        if (saved?.ok !== true) throw new Error('保存結果を確認できません。');
+        const parsed = parseSubjectProfile(saved,profile.teacherUid);
+        if (parsed.revision !== profile.revision+1) throw new Error('保存後の更新番号を確認できません。');
+        subjectProfile = parsed;
+      });
+    });
+  }
   const setup = $('setupForm');
   if (setup)
     setup.addEventListener('submit', async (e) => {
