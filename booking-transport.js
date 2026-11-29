@@ -43,10 +43,28 @@ const blocked = (message) => Object.assign(Error(message), { code: 'booking/resu
 // Keep both the deployed booking contract and the migrated seasonal contract.
 const confirmedMutation = (response, request) => {
   const d = response?.data;
-  if (request.action === 'teacherSubjectSave')
-    return d?.ok === true && d.teacherUid === request.teacherUid &&
-      d.revision === request.expectedRevision + 1 && d.configured === true &&
-      d.setting?.mode === request.setting?.mode && Array.isArray(d.setting?.subjects);
+  if (request.action === 'teacherSubjectSave') {
+    const canonical = (setting) => {
+      if (!setting || !['all','custom','none'].includes(setting.mode) ||
+          !Array.isArray(setting.subjects) || setting.subjects.length > 50)
+        throw Error('Invalid subject setting');
+      const subjects = [...new Set(setting.subjects.map(value => {
+        if (typeof value !== 'string' || value.length > 80) throw Error('Invalid subject');
+        const text = value.normalize('NFKC').trim().replace(/\s+/gu, ' ');
+        if (!text || text.length > 80 || /[\x00-\x1f\x7f]/u.test(text)) throw Error('Invalid subject');
+        return ['数学','算数','数学・算数','算数・数学'].includes(text) ? '数学・算数' : text;
+      }))].sort();
+      if ((setting.mode === 'custom') !== (subjects.length > 0)) throw Error('Invalid subject list');
+      return {mode:setting.mode,subjects};
+    };
+    try {
+      return d?.ok === true && d.teacherUid === request.teacherUid &&
+        d.revision === request.expectedRevision + 1 && d.configured === true &&
+        JSON.stringify(canonical(d.setting)) === JSON.stringify(canonical(request.setting));
+    } catch {
+      return false;
+    }
+  }
   if (['preferenceSubmit', 'preferenceChange', 'preferenceDecline'].includes(request.action)) {
     try {
       const p = readPublicPreference(d, request.courseId);
