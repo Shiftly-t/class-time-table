@@ -310,9 +310,17 @@ function calendar(choose) {
     )
     .join('');
 }
+function unavailableCandidates() {
+  const map = slots();
+  return [...selected].filter((id) => {
+    const slot = map.get(id);
+    return !slot || slot.disabled || !Number.isSafeInteger(slot.remaining) || slot.remaining < 1;
+  });
+}
 function flexibleCountValid() {
   const n = Number(desiredCount);
-  return /^\d+$/.test(desiredCount) && Number.isSafeInteger(n) && n >= 1 && n <= selected.size && selected.size <= 200 && [...selected].every(id => {const s = slots().get(id); return s && !s.disabled && Number.isSafeInteger(s.remaining) && s.remaining > 0;});
+  return /^\d+$/.test(desiredCount) && Number.isSafeInteger(n) && n >= 1 &&
+    n <= selected.size && selected.size <= 200 && unavailableCandidates().length === 0;
 }
 function flexibleSubmitted() {
   const p = preference;
@@ -321,7 +329,7 @@ function flexibleSubmitted() {
 function choose() {
   const editing = mode === 'edit';
   const n = selected.size;
-  if (preference) return `<div class="row"><h2>${editing ? '申し込み内容を変更' : '受講可能日時を選択'}</h2><span class="badge">${n}候補</span></div><p class="muted">受講可能な日時を多めに選んでください。希望受講数以上、できれば1.5〜2倍の候補を選ぶと調整しやすくなります。</p>${calendar(true)}<label class="field">実際に希望する受講コマ数<input id="desiredCount" type="number" inputmode="numeric" min="1" max="${Math.max(1,n)}" step="1" value="${esc(desiredCount)}"></label><p class="hint">候補日時すべてが予約されるわけではありません。${n}候補から希望数を調整します。</p><label class="field">保護者から伝えたいこと（任意）<textarea id="remarks" maxlength="1000">${esc(remarks)}</textarea></label><div class="actions">${btn('home','戻る')}${btn('review','申し込み内容を確認','primary',!flexibleCountValid())}</div>`;
+  if (preference) return `<div class="row"><h2>${editing ? '申し込み内容を変更' : '受講可能日時を選択'}</h2><span class="badge">${n}候補</span></div><p class="muted">受講可能な日時を多めに選んでください。希望受講数以上、できれば1.5〜2倍の候補を選ぶと調整しやすくなります。</p>${unavailableCandidates().length ? `<div class="notice">現在選択できない候補が${unavailableCandidates().length}件あります。確認して除外してください。<div class="actions">${btn('removeUnavailable','選択できない候補を除外する')}</div></div>` : ''}${calendar(true)}<label class="field">実際に希望する受講コマ数<input id="desiredCount" type="number" inputmode="numeric" min="1" max="${Math.max(1,n)}" step="1" value="${esc(desiredCount)}"></label><p class="hint">候補日時すべてが予約されるわけではありません。${n}候補から希望数を調整します。</p><label class="field">保護者から伝えたいこと（任意）<textarea id="remarks" maxlength="1000">${esc(remarks)}</textarea></label><div class="actions">${btn('home','戻る')}${btn('review','申し込み内容を確認','primary',!flexibleCountValid())}</div>`;
   return `<div class="row"><h2>${editing ? '希望日時を変更' : '希望日時を選択'}</h2><span class="badge">${n}コマ選択中</span></div><p class="muted">希望日時を1コマ以上選んでください。最低コマ数・必須コマ数の指定はありません。</p>${editing ? '<div class="notice">変更を確定するまで、以前に提出した希望枠は保持されます。</div>' : ''}${calendar(true)}<label class="field">保護者から伝えたいこと（任意）<textarea id="remarks" maxlength="1000" placeholder="希望科目や教室への連絡事項など">${esc(remarks)}</textarea></label><div class="actions">${btn('home', '戻る')}${btn('review', editing ? '変更内容を確認' : '提出内容を確認', 'primary', n === 0)}</div>`;
 }
 function review() {
@@ -460,6 +468,13 @@ function bind() {
         remarks = (preference || data.booking).remarks ?? '';
         desiredCount = preference ? String(preference.desiredCount) : '';
         mode = 'edit';
+        render();
+        return;
+      }
+      if (a === 'removeUnavailable' && preference) {
+        const t = $('remarks');
+        if (t) remarks = t.value;
+        unavailableCandidates().forEach((id) => selected.delete(id));
         render();
         return;
       }
