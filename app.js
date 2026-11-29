@@ -96,13 +96,14 @@ if (bookingAppCheckSiteKey && !bookingAppCheckSiteKey.startsWith('REPLACE_')) {
   });
 }
 const functions = getFunctions(fbApp, functionsRegion);
+const bookingAdminCallable = httpsCallable(functions, callableNames.bookingAdmin);
 const bookingEditorTransport = createBookingTransport({
-  call: httpsCallable(functions, callableNames.bookingAdmin),
+  call: bookingAdminCallable,
   getSession: () => state.user?.uid,
 });
 const bookingEditorCall = (fields) => bookingEditorTransport.call(fields);
 const teacherSubjectTransport = createBookingTransport({
-  call: httpsCallable(functions, callableNames.bookingAdmin),
+  call: bookingAdminCallable,
   getSession: () => state.user?.uid,
 });
 const normalAuthorityCall = httpsCallable(functions, callableNames.normalAuthority);
