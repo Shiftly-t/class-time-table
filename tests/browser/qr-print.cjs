@@ -83,6 +83,33 @@ async function qrPrint(browser, server) {
   const { page, close } = await openPage(browser, server, { viewport: { width: 1200, height: 900 } });
   try {
     await seedQrPrint(page, server);
+    const menu = page.getByRole('navigation', { name: '講習予約メニュー' });
+    await page.getByRole('heading', { name: '講習予約ダッシュボード' }).waitFor();
+    assert.match(await page.locator('#app').textContent(), /対象生徒 2名 ／ 希望提出済み 0名/);
+    assert.equal(await menu.locator('[data-act="tab:dashboard"]').getAttribute('aria-current'), 'page');
+    for (const viewport of [{ width: 390, height: 844 }, { width: 820, height: 1180 }, { width: 1200, height: 900 }]) {
+      await page.setViewportSize(viewport);
+      for (const [tab, heading] of [
+        ['qr', '生徒別QR管理'],
+        ['settings', '予約受付の設定'],
+        ['dates', '日時ごとの希望状況'],
+        ['capacity', '日時別の定員・残り枠'],
+        ['teachers', '講師の勤務希望と担当上限'],
+        ['students', '生徒別の提出状況'],
+        ['dashboard', '講習予約ダッシュボード'],
+      ]) {
+        await menu.locator('[data-act="tab:' + tab + '"]').click();
+        await page.getByRole('heading', { name: heading, exact: true }).waitFor();
+        assert.equal(await menu.locator('[data-act="tab:' + tab + '"]').getAttribute('aria-current'), 'page');
+      }
+    }
+    await menu.locator('[data-act="tab:qr"]').click();
+    await page.locator('[data-act="student:student-a"]').click();
+    await page.getByRole('heading', { name: '試験生徒 <A> さんのQR管理' }).waitFor();
+    assert.equal(await page.locator('[data-act="getQr"]').count(), 1);
+    assert.equal(await page.locator('[data-act="adminEdit"]').count(), 0);
+    await page.locator('[data-act="closeDetail"]').click();
+    await menu.locator('[data-act="tab:dashboard"]').click();
     await page.locator('[data-act="printAll"]').click();
     await page.locator('#printReady').waitFor();
     const preparedArt = page.locator('#printRoot svg');
