@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/check-static.cjs tests/workspace-ux.cjs tests/workspace-dialogs.cjs tests/workspace-scroll.cjs tests/workspace-subscriptions.cjs tests/timetable.cjs tests/firebase-target.cjs tests/stage-qa-hosting.cjs tests/placement-workspace-contract.cjs tests/placement-workspace-ui.cjs tests/placement-timetable-preview.cjs tests/placement-draft-edit-ui.cjs tests/placement-publication-review-ui.cjs tests/flexible-publication-response.cjs",
+    "test": "node --test tests/check-static.cjs tests/workspace-ux.cjs tests/workspace-dialogs.cjs tests/workspace-scroll.cjs tests/workspace-subscriptions.cjs tests/timetable.cjs tests/firebase-target.cjs tests/stage-qa-hosting.cjs tests/placement-workspace-contract.cjs tests/placement-workspace-ui.cjs tests/placement-timetable-preview.cjs tests/placement-draft-edit-ui.cjs tests/placement-publication-review-ui.cjs tests/flexible-publication-response.cjs tests/published-lesson-groups.cjs",
     "test:browser": "node --test tests/browser/regression.cjs"
   },
   "devDependencies": {

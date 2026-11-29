@@ -5,6 +5,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-functions.js';
 import { readPublicBookingView, readPublicPreference, readFlexiblePublication, flexibleCanChange, flexibleSlotLabel } from './booking-public-response.js';
 import { createBookingTransport } from './booking-transport.js';
+import { groupPublishedLessons } from './published-lesson-groups.js';
 import * as config from './config.js';
 import { firebaseTargetForPage } from './firebase-target.js';
 import { bookingAppCheckSiteKey } from './booking-config.js';
@@ -35,6 +36,7 @@ let name = '',
   remarks = '',
   preference = null,
   flexiblePublication = null,
+  flexibleSchedule = [],
   desiredCount = '',
   mode = 'home',
   calendarMode = 'list',
@@ -253,7 +255,9 @@ async function reload() {
   const nextPreference = next.bookingMode === 'flexible'
     ? nextPublication?.preference || readPublicPreference(await api('preferenceView'), ids.courseId)
     : null;
+  const nextSchedule=nextPublication?.state==='published' ? groupPublishedLessons(nextPublication.published,ids.courseId,next.course.periods,next.slots) : [];
   data = next;
+  flexibleSchedule=nextSchedule;
   preference = nextPreference;
   flexiblePublication=nextPublication;
   $('title').textContent = `${datedCourseName(data.course.name, data.course.startDate)}｜予約・確認`;
@@ -341,12 +345,24 @@ function flexiblePublished() {
     '<div class="stat"><strong>'+missing+'</strong><small>未確定コマ</small></div></div>';
   if(missing)h+='<div class="notice">ご希望のコマ数に対して、公開されていない授業が'+missing+'コマあります。詳しくは教室へお問い合わせください。</div>';
   if(count)h+='<div class="actions">'+btn('showList','一覧表示',calendarMode==='list'?'primary':'secondary')+btn('showCalendar','カレンダー表示',calendarMode==='calendar'?'primary':'secondary')+'</div>'+
-    (calendarMode==='list'?'<ul class="entrylist">'+[...b.published].sort((x,y)=>x.slotId.localeCompare(y.slotId,undefined,{numeric:true})).map(x=>'<li><strong>'+esc(label(x.slotId))+'</strong><br>教科：'+esc(x.subject)+'</li>').join('')+'</ul>':publishedCalendar(b.published));
+    flexiblePublishedSchedule(calendarMode);
   else h+='<p class="muted">現在、公開された授業はありません。</p>';
   h+='<details><summary>提出した受講可能日時（'+p.candidateSlotIds.length+'候補）</summary>'+lis(p.candidateSlotIds)+'</details>';
   const pending=b.changes.filter(x=>!x.ack);
   if(pending.length)h+='<h2>授業変更のお知らせ</h2>'+pending.map(x=>'<div class="notice"><strong>変更前：</strong>'+esc(label(x.from))+'<br><strong>変更後：</strong>'+esc(label(x.to))+'<div class="actions">'+btn('ack:'+x.id,'変更内容を確認しました','primary')+'</div></div>').join('');
   return h;
+}
+function flexiblePublishedSchedule(display){
+  const byDate=new Map(flexibleSchedule.map(day=>[day.date,day]));
+  const dates=display==='calendar'?[...new Set([...data.slots.map(s=>s.date),...byDate.keys()])].sort():[...byDate.keys()];
+  return '<div class="published-schedule '+(display==='calendar'?'published-schedule-calendar':'')+'">'+dates.map(date=>{
+    const day=byDate.get(date);
+    return '<section class="published-day"><div class="published-day-heading"><strong>'+esc(dateText(date))+'</strong>'+
+      '<span>'+ (day?day.count+'コマ':'授業なし') +'</span></div>'+
+      (day?day.groups.map(group=>'<div class="published-group">'+
+        '<div class="published-group-heading">'+(group.count>1?'連続'+group.count+'コマ':'1コマ')+'</div>'+
+        '<ul>'+group.lessons.map(x=>'<li><span class="published-period">'+(x.index+1)+'限</span><strong class="published-time">'+esc(x.start)+'〜'+esc(x.end)+'</strong><span class="published-subject">'+esc(x.subject)+'</span></li>').join('')+'</ul></div>').join(''):'')+'</section>';
+  }).join('')+'</div>';
 }
 function choose() {
   const editing = mode === 'edit';
