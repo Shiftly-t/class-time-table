@@ -1,3 +1,4 @@
+import { installTeacherSubjectSettings } from './teacher-subject-settings.js';
 // Teacher weekly working days and date-specific temporary attendance.
 // The module never changes schoolStudents.regularSlots or seasonal course availability.
 // The date key is local calendar date (YYYY-MM-DD); using UTC date-only arithmetic avoids time-zone drift.
@@ -129,7 +130,7 @@ export function installTeacherWorkPage(ctx) {
   page.hidden = true;
   page.innerHTML =
     '<div class="section-title"><div><p class="eyebrow">TEACHER WORK SCHEDULE</p>' +
-    '<h2>講師管理・通常勤務時間</h2><p class="muted">毎週の勤務曜日と勤務コマを設定します。講習の勤務希望とは別の設定です。' +
+    '<h2>講師管理</h2><p class="muted">毎週の勤務曜日と勤務コマを設定します。講習の勤務希望とは別の設定です。' +
     '既存の授業は削除せず、勤務曜日外の授業には要振替の警告を出します。</p></div></div>' +
     '<div class="teacher-work-grid"><section class="panel">' +
     '<h3>通常勤務時間（毎週）</h3><label>講師<select id="workTeacher"></select></label>' +
@@ -145,8 +146,9 @@ export function installTeacherWorkPage(ctx) {
     '<div class="teacher-work-buttons"><button type="button" class="primary" id="workDaySave">この日の出勤コマを保存</button>' +
     '<button type="button" class="ghost" id="workDayClear">通常勤務時間に戻す</button></div>' +
     '<p class="muted">臨時出勤したいコマだけ選択できます。従来の「コマ別欠席」が設定されているコマは、そちらの欠席が優先されます。</p>' +
-    '</section></div><p id="workError" class="teacher-work-error" role="status"></p>';
+    '</section><section class="panel" id="teacherSubjectPanel"></section></div><p id="workError" class="teacher-work-error" role="status"></p>';
   $('adminCountPage').after(page);
+  const subjects = installTeacherSubjectSettings({root:$('teacherSubjectPanel'),transport:ctx.subjectTransport,isAdmin});
   const weekOptions = $('workWeekDays'),
     dateOptions = $('workDayPeriods'),
     teacherSelect = $('workTeacher');
@@ -299,8 +301,9 @@ export function installTeacherWorkPage(ctx) {
     $('workWeekSave').disabled = busy || !selected || !ready;
     $('workDaySave').disabled = busy || !selected || !ready;
     $('workDayClear').disabled = busy || !selected || !ready || !storedDay(specialDate, selected);
-    for (const node of page.querySelectorAll('input[type=checkbox]'))
+    for (const node of page.querySelectorAll('#workWeekDays input[type=checkbox],#workDayPeriods input[type=checkbox]'))
       node.disabled = busy || !selected || !ready;
+    subjects.refresh(list,busy);
   }
   function confirmDiscard() {
     return (!weekDirty && !dayDirty) || confirm('未保存の通常勤務時間・臨時出勤設定を破棄しますか？');
@@ -330,7 +333,7 @@ export function installTeacherWorkPage(ctx) {
     render();
   });
   async function transactionSave(type, clear = false) {
-    if (busy || !isAdmin() || !selected || !featureEnabled) return;
+    if (busy || subjects.isBusy() || !isAdmin() || !selected || !featureEnabled) return;
     if (state.teacherWeeklyWorkStatus !== 'ready' || state.teacherDateWorkStatus !== 'ready') {
       showMessage('勤務曜日の読込・Firestoreルールを確認してください。');
       return;
@@ -472,9 +475,11 @@ export function installTeacherWorkPage(ctx) {
   function discard() {
     refreshDrafts();
     opened = false;
+    subjects.discard();
   }
   function reset() {
     generation++;
+    subjects.reset();
     opened = false;
     selected = '';
     specialDate = todayKey();
@@ -484,5 +489,5 @@ export function installTeacherWorkPage(ctx) {
     dayDirty = false;
     busy = false;
   }
-  return { works, render, open, reset, discard, isBusy: () => busy, hasChanges: () => weekDirty || dayDirty };
+  return { works, render, open, reset, discard, isBusy: () => busy || subjects.isBusy(), hasChanges: () => weekDirty || dayDirty || subjects.hasChanges() };
 }
