@@ -654,7 +654,7 @@ function render() {
       placementController=createPlacementWorkspace({api,courseId:c,isCurrent:()=>authorized && epoch===authEpoch && courseId===c});
     }
     const panel=mountPlacementWorkspace($('app'),{access:{isQa:placementQa,capabilities:placementCapabilities,role:staffRole},
-      controller:placementController,guarded,roster,teachers,slots:demand,blocked:busy||transport.hasPending()});
+      controller:placementController,guarded,course,roster,teachers,slots:demand,blocked:busy||transport.hasPending()});
     if(panel) $('app').append(panel);
   }
 }

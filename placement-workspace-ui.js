@@ -1,4 +1,5 @@
 import { placementWorkspaceAvailable } from './placement-workspace-contract.js';
+import { mountPlacementPreview } from './placement-timetable-preview.js';
 
 const nat = n => Number.isSafeInteger(n) && n >= 0;
 const hex = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
@@ -36,6 +37,7 @@ export function validateDraftView(v,s) {
 }
 export function createPlacementWorkspace({api,courseId,isCurrent}) {
   let view=null;
+  const previewPreferences={};
   const live=()=>ensure(isCurrent());
   async function refresh() {
     view=null; live();
@@ -52,7 +54,7 @@ export function createPlacementWorkspace({api,courseId,isCurrent}) {
   async function mutate(action,fields) {
     live(); view=null; await api(action,{courseId,...fields}); live(); return refresh();
   }
-  return {get view(){return view;},refresh,
+  return {get view(){return view;},previewPreferences,refresh,
     async compare(){
       const s=view?.state; ensure(s && s.draft===null);
       return mutate('placementCompareCandidate',{expectedSourceRevision:s.sourceRevision,expectedDraftRevision:0});
@@ -71,7 +73,7 @@ function element(doc,tag,text,cls) {
   if(cls)n.className=cls;
   return n;
 }
-export function mountPlacementWorkspace(root,{access,controller,guarded,roster=[],teachers=[],slots=[],blocked=false}) {
+export function mountPlacementWorkspace(root,{access,controller,guarded,course,roster=[],teachers=[],slots=[],blocked=false}) {
   if(!placementWorkspaceAvailable(access)) return null;
   const doc=root.ownerDocument, panel=element(doc,'section',undefined,'panel');
   panel.id='placementWorkspace';
@@ -93,7 +95,7 @@ export function mountPlacementWorkspace(root,{access,controller,guarded,roster=[
     ? '通常担当一致 '+Math.round(p.score.regularMatches/p.score.regularEvaluated*100)+'%（'+p.score.regularMatches+'/'+p.score.regularEvaluated+'）'
     : '通常担当一致率：対象なし';
   function showRows(parent,rows){
-    const box=element(doc,'details');box.append(element(doc,'summary','配置明細（'+rows.length+'件）'));
+    const box=element(doc,'details');box.append(element(doc,'summary','配置明細・一覧（'+rows.length+'件）'));
     const list=element(doc,'ul');let offset=0;
     const next=element(doc,'button','次の50件','secondary');next.type='button';next.disabled=blocked;
     const draw=()=>{for(const r of rows.slice(offset,offset+50)){
@@ -102,11 +104,19 @@ export function mountPlacementWorkspace(root,{access,controller,guarded,roster=[
     }offset+=50;next.hidden=offset>=rows.length;};
     next.addEventListener('click',draw);draw();box.append(list,next);parent.append(box);
   }
+  function showTimetable(parent,rows,key){
+    const details=element(doc,'details');details.append(element(doc,'summary','時間割で確認'));
+    const prefs=controller.previewPreferences[key]||={date:course?.startDate,mode:'day'};
+    details.open=prefs.open===true;
+    const build=()=>{prefs.open=details.open;if(details.open&&details.children.length===1)
+      details.append(mountPlacementPreview(doc,{course,courseId:s.courseId,rows,roster,teachers,slots,preferences:prefs,blocked}));};
+    details.addEventListener('toggle',build);build();parent.append(details);
+  }
   if(s.draft?.state==='published'){add('p','公開済みです。新規配置案は作成できません。');return panel;}
   if(s.draft && !s.draft.revisionMatches){add('p','元データが更新されています。下書きの編集は停止しています。','muted');return panel;}
   if(s.draft){
     add('h3','保存済み下書き');add('p',totals(d));add('p',rate(d));add('p','定員警告 '+d.warnings.length+'件 ・ 固定 '+(d.fixed.length+d.manualLocks.length)+'件');
-    showRows(panel,d.rows);add('p','手動編集・正式公開は後続工程で接続します。','muted');return panel;
+    showTimetable(panel,d.rows,'draft');showRows(panel,d.rows);add('p','手動編集・正式公開は後続工程で接続します。','muted');return panel;
   }
   actions(s.comparison?'配置案を再作成する':'自動配置案を作成する',()=>controller.compare());
   if(s.comparison && !s.comparison.revisionMatches){add('p','以前の比較案は古くなっています。再作成してください。','muted');return panel;}
@@ -115,7 +125,7 @@ export function mountPlacementWorkspace(root,{access,controller,guarded,roster=[
     d.plans.forEach((p,i)=>{
       const card=element(doc,'section',undefined,'panel');
       card.append(element(doc,'h3','案 '+(i+1)+(i===0?'（推奨）':'')),element(doc,'p',totals(p)),element(doc,'p',rate(p),'muted'));
-      showRows(card,p.rows);actions('案 '+(i+1)+' を下書きに採用',()=>controller.select(p.planId),card);panel.append(card);
+      showTimetable(card,p.rows,p.planId);showRows(card,p.rows);actions('案 '+(i+1)+' を下書きに採用',()=>controller.select(p.planId),card);panel.append(card);
     });
   }
   return panel;
