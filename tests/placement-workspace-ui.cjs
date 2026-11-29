@@ -31,6 +31,7 @@ test('compare and adopt refresh from server using exact revisions',async()=>{
   seen.push([action,fields]);
   if(action==='placementCompareCandidate'){assert.deepEqual(fields,{courseId:c,expectedSourceRevision:1,expectedDraftRevision:0});stage=1;return {};}
   if(action==='placementSelectCandidate'){assert.deepEqual(fields,{courseId:c,expectedSourceRevision:2,expectedDraftRevision:0,comparisonId:h,planId:p});stage=2;return {};}
+  if(action==='placementInputCandidate')return {sourceRevision:3,raw:{courseId:c,students:[]}};
   if(action==='placementComparisonViewCandidate')return detail;
   if(action==='placementDraftViewCandidate')return {status:'OFFLINE_DRAFT_VIEW',published:false,courseId:c,sourceRevision:3,draftRevision:1,rows:[row],fixed:[],manualLocks:[],summary,warnings:[]};
   return stage===0?state():stage===1?state(2,comp()):state(3,null,{state:'draft',revision:1,sourceRevision:3,revisionMatches:true});

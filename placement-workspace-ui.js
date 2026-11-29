@@ -11,6 +11,26 @@ const rowOk = (r,c) => r && id(r.studentId) && id(r.teacherUid) &&
   /^\d{4}-\d{2}-\d{2}__(?:[0-9]|1[01])$/.test(r.slotId.slice(c.length+2)) &&
   typeof r.subject==='string' && r.subject.length>0 && r.subject.length<=80;
 const rowsOk = (rows,c) => Array.isArray(rows) && rows.length<=6000 && rows.every(r=>rowOk(r,c));
+export const assignmentKey=r=>JSON.stringify([r.studentId,r.slotId,r.teacherUid,r.subject]);
+const exactRow=r=>({studentId:r.studentId,slotId:r.slotId,teacherUid:r.teacherUid,subject:r.subject});
+const contains=(rows,r)=>rows.some(a=>assignmentKey(a)===assignmentKey(r));
+export function validateEditInput(v,s){
+  ensure(v?.sourceRevision===s.sourceRevision && v.raw?.courseId===s.courseId &&
+    Array.isArray(v.raw.students) && v.raw.students.length<=500 &&
+    v.raw.students.every(x=>id(x.studentId)&&Array.isArray(x.candidateSlotIds)&&
+      Array.isArray(x.subjectCounts)&&x.subjectCounts.every(q=>typeof q.subject==='string'&&q.subject.length>0&&nat(q.count)&&q.count>0)) &&
+    new Set(v.raw.students.map(x=>x.studentId)).size===v.raw.students.length);
+  return v.raw.students;
+}
+export function editBatch(view,remove,add){
+  const d=view?.detail,s=view?.state;
+  ensure(s?.draft?.state==='draft'&&s.draft.revisionMatches&&d&&Array.isArray(remove)&&Array.isArray(add)&&
+    remove.length+add.length>0&&remove.length+add.length<=100&&rowsOk(remove,s.courseId)&&rowsOk(add,s.courseId));
+  ensure(new Set(remove.map(assignmentKey)).size===remove.length&&new Set(add.map(assignmentKey)).size===add.length&&
+    remove.every(r=>contains(d.rows,r)&&!contains(d.fixed,r)&&!contains(d.manualLocks,r))&&
+    add.every(r=>!contains(d.rows,r)&&!contains(remove,r)));
+  return {remove:remove.map(exactRow),add:add.map(exactRow)};
+}
 export function validateWorkspaceState(s,c) {
   ensure(s?.status==='OFFLINE_WORKSPACE_STATE' && s.courseId===c && nat(s.sourceRevision));
   const d=s.draft, p=s.comparison;
@@ -42,19 +62,45 @@ export function createPlacementWorkspace({api,courseId,isCurrent}) {
   async function refresh() {
     view=null; live();
     const state=validateWorkspaceState(await api('placementStateCandidate',{courseId}),courseId); live();
-    let detail=null;
+    let detail=null, students=[];
     const base={courseId,expectedSourceRevision:state.sourceRevision};
     if(state.draft?.state==='draft' && state.draft.revisionMatches) {
       detail=validateDraftView(await api('placementDraftViewCandidate',{...base,expectedDraftRevision:state.draft.revision}),state);
+      live(); students=validateEditInput(await api('placementInputCandidate',{courseId}),state);
     } else if(state.comparison?.revisionMatches) {
       detail=validateComparisonView(await api('placementComparisonViewCandidate',{...base,comparisonId:state.comparison.comparisonId}),state);
     }
-    live(); view={state,detail}; return view;
+    live(); view={state,detail,students}; return view;
   }
   async function mutate(action,fields) {
     live(); view=null; await api(action,{courseId,...fields}); live(); return refresh();
   }
+  function draftFields(){
+    const s=view?.state;ensure(s?.draft?.state==='draft'&&s.draft.revisionMatches&&view.detail);
+    return {expectedSourceRevision:s.sourceRevision,expectedDraftRevision:s.draft.revision};
+  }
   return {get view(){return view;},previewPreferences,refresh,
+    async edit(remove,add){
+      const fields=draftFields(),batch=editBatch(view,remove,add);
+      return mutate('placementEditCandidate',{...fields,...batch});
+    },
+    async lock(row,locked){
+      const fields=draftFields(),d=view.detail;
+      ensure(rowOk(row,courseId)&&contains(d.rows,row)&&!contains(d.fixed,row)&&typeof locked==='boolean'&&
+        contains(d.manualLocks,row)!==locked);
+      return mutate('placementLocksCandidate',{...fields,lock:locked?[exactRow(row)]:[],unlock:locked?[]:[exactRow(row)]});
+    },
+    async reoptimize(studentIds,mode){
+      const fields=draftFields(),known=new Set(view.students.map(x=>x.studentId));
+      ensure(['fill','rearrange'].includes(mode)&&Array.isArray(studentIds)&&studentIds.length>0&&studentIds.length<=500&&
+        new Set(studentIds).size===studentIds.length&&studentIds.every(x=>known.has(x)));
+      return mutate('placementReoptimizeCandidate',{...fields,studentIds,mode});
+    },
+    async rebind(){
+      const s=view?.state;ensure(s?.draft?.state==='draft'&&!s.draft.revisionMatches);
+      return mutate('placementRebindCandidate',{expectedSourceRevision:s.sourceRevision,expectedDraftRevision:s.draft.revision,
+        expectedStoredSourceRevision:s.draft.sourceRevision,confirmUnchangedSnapshot:true});
+    },
     async compare(){
       const s=view?.state; ensure(s && s.draft===null);
       return mutate('placementCompareCandidate',{expectedSourceRevision:s.sourceRevision,expectedDraftRevision:0});
@@ -104,19 +150,43 @@ export function mountPlacementWorkspace(root,{access,controller,guarded,course,r
     }offset+=50;next.hidden=offset>=rows.length;};
     next.addEventListener('click',draw);draw();box.append(list,next);parent.append(box);
   }
-  function showTimetable(parent,rows,key){
+  function showTimetable(parent,rows,key,editing=null){
     const details=element(doc,'details');details.append(element(doc,'summary','時間割で確認'));
     const prefs=controller.previewPreferences[key]||={date:course?.startDate,mode:'day'};
-    details.open=prefs.open===true;
+    details.open=prefs.open===true||(prefs.open===undefined&&!!editing);
     const build=()=>{prefs.open=details.open;if(details.open&&details.children.length===1)
-      details.append(mountPlacementPreview(doc,{course,courseId:s.courseId,rows,roster,teachers,slots,preferences:prefs,blocked}));};
+      details.append(mountPlacementPreview(doc,{course,courseId:s.courseId,rows,roster,teachers,slots,preferences:prefs,blocked,editing}));};
     details.addEventListener('toggle',build);build();parent.append(details);
   }
   if(s.draft?.state==='published'){add('p','公開済みです。新規配置案は作成できません。');return panel;}
-  if(s.draft && !s.draft.revisionMatches){add('p','元データが更新されています。下書きの編集は停止しています。','muted');return panel;}
+  if(s.draft && !s.draft.revisionMatches){add('p','元データが更新されています。下書きの編集は停止しています。','muted');actions('条件が同じ場合のみ下書きを復旧',()=>controller.rebind());return panel;}
   if(s.draft){
     add('h3','保存済み下書き');add('p',totals(d));add('p',rate(d));add('p','定員警告 '+d.warnings.length+'件 ・ 固定 '+(d.fixed.length+d.manualLocks.length)+'件');
-    showTimetable(panel,d.rows,'draft');showRows(panel,d.rows);add('p','手動編集・正式公開は後続工程で接続します。','muted');return panel;
+    if(d.warnings.length)add('p','講師の担当人数が通常上限を超えています。正式公開前に承認が必要です。','editor-warning');
+    const editing={fixed:d.fixed,manualLocks:d.manualLocks,students:view.students,
+      move:(old,next)=>guarded('授業移動',()=>controller.edit([old],[next])),
+      add:row=>guarded('授業追加',()=>controller.edit([],[row])),
+      remove:row=>guarded('授業削除',()=>controller.edit([row],[])),
+      lock:(row,value)=>guarded(value?'授業固定':'固定解除',()=>controller.lock(row,value))};
+    showTimetable(panel,d.rows,'draft',editing);showRows(panel,d.rows);
+    const partial=element(doc,'details');partial.append(element(doc,'summary','部分再最適化'));
+    partial.append(element(doc,'p','対象生徒を選択してください。固定済み授業は保持し、選択していない生徒の配置は維持します。','muted'));
+    const chosen=new Set(), list=element(doc,'div',undefined,'placement-student-picker');
+    for(const st of view.students){
+      const label=element(doc,'label'),check=element(doc,'input');check.type='checkbox';check.disabled=blocked;
+      check.addEventListener('change',()=>{if(check.checked)chosen.add(st.studentId);else chosen.delete(st.studentId);sync();});
+      const assigned=d.rows.filter(r=>r.studentId===st.studentId).length;
+      label.append(check,element(doc,'span',(names.get(st.studentId)||st.studentId)+'（配置 '+assigned+'/'+st.desiredCount+'）'));list.append(label);
+    }
+    partial.append(list);
+    const mode=element(doc,'select');mode.setAttribute('aria-label','再最適化方式');mode.disabled=blocked;
+    for(const [value,label] of [['fill','未配置だけ補充'],['rearrange','対象生徒の配置を組み直す']]){
+      const opt=element(doc,'option',label);opt.value=value;mode.append(opt);
+    }
+    partial.append(mode);
+    const run=actions('選択した生徒を再最適化',()=>controller.reoptimize([...chosen],mode.value),partial);
+    function sync(){run.disabled=blocked||chosen.size===0;}sync();
+    panel.append(partial);add('p','編集内容は下書きに保存されます。正式公開は未接続です。','muted');return panel;
   }
   actions(s.comparison?'配置案を再作成する':'自動配置案を作成する',()=>controller.compare());
   if(s.comparison && !s.comparison.revisionMatches){add('p','以前の比較案は古くなっています。再作成してください。','muted');return panel;}

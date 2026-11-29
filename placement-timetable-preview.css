@@ -182,3 +182,13 @@
 .placement-preview .editor-slot-note {color:#53617e;}
 #placementWorkspace details {margin:12px 0;min-width:0;max-width:100%;}
 #placementWorkspace summary {cursor:pointer;font-weight:700;padding:10px 0;}
+
+.placement-preview.placement-editable .editor-lesson {cursor:grab;touch-action:none;user-select:none;}
+.placement-preview.placement-editable .editor-lesson.placement-locked {cursor:pointer;touch-action:auto;border-left-color:#687486;}
+.placement-preview.placement-editable .editor-slot[data-target="yes"] {cursor:cell;}
+.placement-preview .placement-destination {font-size:11px;min-height:34px;padding:4px 8px;margin-top:6px;}
+.placement-edit-status {color:#35496b;font-size:13px;min-height:1.6em;}
+.placement-student-picker {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:6px;max-height:280px;overflow:auto;margin:8px 0;}
+.placement-student-picker label {display:flex;gap:8px;align-items:center;min-width:0;padding:8px;border:1px solid #e8edf7;border-radius:8px;}
+.placement-student-picker input {width:20px;min-height:20px;flex:none;}
+.placement-preview details select {margin:6px;max-width:100%;}
