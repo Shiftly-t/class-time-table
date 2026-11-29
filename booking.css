@@ -744,3 +744,11 @@ td button {
 .published-cancellation-notice {border:1px solid #ecd0a5;background:#fff8ed;border-radius:12px;padding:14px;margin:16px 0;color:#704917;overflow-wrap:anywhere;}
 .published-cancellation-notice h3 {margin:0 0 8px;font-size:16px;}
 .published-cancelled-label {font-size:12px;font-weight:700;color:#9c4d24;}
+
+/* Flexible application: submission is successful, schedule publication is pending. */
+.flexible-pending-notice,.flexible-qr-notice {border:1px solid #d8e2f3;border-radius:12px;background:#f1f5fc;padding:16px;margin:14px 0;overflow-wrap:anywhere;color:#263b60;}
+.flexible-pending-notice h2 {font-size:clamp(17px,3.8vw,21px);line-height:1.5;margin:0 0 10px;}
+.flexible-pending-notice p,.flexible-qr-notice p {line-height:1.8;margin:0;}
+.flexible-pending-notice p+p {margin-top:8px;}
+.flexible-qr-notice {background:#fff;border-color:#dfe5f1;}
+.flexible-qr-notice h3 {margin:0 0 6px;font-size:15px;}

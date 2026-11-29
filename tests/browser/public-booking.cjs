@@ -177,6 +177,12 @@ async function publicBookingResponseChecks(page, server, fixtureUrl) {
   await page.locator('[data-act="submit"]').click();
   await page.locator('#bookingNoticeClose').click();
   await page.getByText('申し込み提出済み', { exact: true }).waitFor();
+  await page.getByRole('heading',{name:'授業日程はまだ確定していません'}).waitFor();
+  await page.getByRole('heading',{name:'QRコードは大切に保管してください'}).waitFor();
+  assert.match(await page.locator('.flexible-pending-notice').textContent(), /確定・公開しましたら、このQRコードから時間割/);
+  assert.match(await page.locator('.flexible-pending-notice').textContent(), /定期的にご確認ください/);
+  assert.match(await page.locator('.flexible-qr-notice').textContent(), /講習が終了するまで/);
+  assert.equal(await page.getByRole('heading',{name:'公開済みの授業日程'}).count(),0);
   assert.match(await page.locator('#root').textContent(), /提出後はオンラインで変更できません/);
   assert.match(await page.locator('#root').textContent(), /校舎へ直接ご連絡ください/);
   for(const action of ['edit','join','declineReview','submit','decline'])assert.equal(await page.locator('[data-act="'+action+'"]').count(),0);

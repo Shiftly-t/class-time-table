@@ -282,7 +282,7 @@ function home() {
   if (declined)
     return (
       h +
-      `<div class="divider"></div><span class="badge gray">不参加で回答済み</span><h3>今回は講習に参加しない回答を受け付けています。</h3>${preference ? '<div class="notice">回答済みです。変更をご希望の場合は校舎へ直接ご連絡ください。</div>' : phase === 'open' ? `<div class="actions">${btn('join', '参加に変更して希望日時を選ぶ', 'primary')}</div>` : '<p class="muted">締切後の変更は教室へ直接お問い合わせください。</p>'}`
+      `<div class="divider"></div><span class="badge gray">不参加で回答済み</span><h3>今回は講習に参加しない回答を受け付けています。</h3>${preference ? '<div class="notice">回答済みです。変更をご希望の場合は校舎へ直接ご連絡ください。</div>'+flexibleQrNotice() : phase === 'open' ? `<div class="actions">${btn('join', '参加に変更して希望日時を選ぶ', 'primary')}</div>` : '<p class="muted">締切後の変更は教室へ直接お問い合わせください。</p>'}`
     );
   if (answered) return h + (preference ? flexibleSubmitted() : submitted());
   if (phase === 'closed')
@@ -330,13 +330,16 @@ function flexibleCountValid() {
   return /^\d+$/.test(desiredCount) && Number.isSafeInteger(n) && n >= 1 &&
     n <= selected.size && selected.size <= 200 && unavailableCandidates().length === 0;
 }
+function flexibleQrNotice() {
+  return '<section class="flexible-qr-notice"><h3>QRコードは大切に保管してください</h3><p>このQRコードは、申し込み後も時間割や授業日程の変更を確認する際に使用します。該当する講習が終了するまで、紛失しないよう大切に保管してください。他の方との共有はお控えください。</p></section>';
+}
 function flexibleSubmitted() {
   const p = preference;
-  return `<div class="divider"></div><span class="badge ok">申し込み提出済み</span><div class="statrow"><div class="stat"><strong>${p.candidateSlotIds.length}</strong><small>受講可能候補</small></div><div class="stat"><strong>${p.desiredCount}</strong><small>希望受講コマ</small></div></div><h3>提出した受講可能日時</h3>${lis(p.candidateSlotIds)}<p class="muted">保護者から伝えたいこと：${esc(p.remarks || '（記入なし）')}</p><div class="notice">提出は授業の確定ではありません。教室が正式な日時を調整します。</div><div class="notice">提出後はオンラインで変更できません。希望日時・コマ数・参加の変更は校舎へ直接ご連絡ください。</div>`;
+  return `<div class="divider"></div><span class="badge ok">申し込み提出済み</span><section class="flexible-pending-notice" role="status"><h2>授業日程はまだ確定していません</h2><p>お申し込みは正常に受け付けています。現在、校舎にて授業日程を調整しています。</p><p>校舎で授業日程を確定・公開しましたら、このQRコードから時間割をご確認いただけます。お手数ですが、定期的にご確認ください。</p></section>${flexibleQrNotice()}<div class="statrow"><div class="stat"><strong>${p.candidateSlotIds.length}</strong><small>受講可能候補</small></div><div class="stat"><strong>${p.desiredCount}</strong><small>希望受講コマ</small></div></div><h3>提出した受講可能日時</h3>${lis(p.candidateSlotIds)}<p class="muted">保護者から伝えたいこと：${esc(p.remarks || '（記入なし）')}</p><div class="notice">提出後はオンラインで変更できません。希望日時・コマ数・参加の変更は校舎へ直接ご連絡ください。</div>`;
 }
 function flexiblePublished() {
   const p=preference,b=flexiblePublication;
-  if(p.status==='declined')return '<div class="notice">不参加で回答済みです。変更をご希望の場合は校舎へ直接ご連絡ください。</div>';
+  if(p.status==='declined')return '<div class="notice">不参加で回答済みです。変更をご希望の場合は校舎へ直接ご連絡ください。</div>'+flexibleQrNotice();
   if(p.status==='unanswered')return '<div class="notice">受付は終了しました。受講については教室へお問い合わせください。</div>';
   const {published:count,cancelled,missing}=flexiblePublicationCounts(b);
   let h='<div class="divider"></div><h2>公開済みの授業日程</h2>'+
@@ -348,7 +351,7 @@ function flexiblePublished() {
   if(count)h+='<div class="actions">'+btn('showList','一覧表示',calendarMode==='list'?'primary':'secondary')+btn('showCalendar','カレンダー表示',calendarMode==='calendar'?'primary':'secondary')+'</div>'+
     flexiblePublishedSchedule(calendarMode);
   else h+='<p class="muted">現在、公開された授業はありません。</p>';
-  h+='<div class="notice">授業日程の変更・取消をご希望の場合は校舎へ直接ご連絡ください。</div>';
+  h+=flexibleQrNotice()+'<div class="notice">授業日程の変更・取消をご希望の場合は校舎へ直接ご連絡ください。</div>';
   if(cancelled)h+='<section class="published-cancellation-notice"><h3>授業取消のお知らせ</h3><p>以下の授業は取り消されました。現在の授業日程には含まれていません。</p><ul class="entrylist">'+
     b.cancellations.map(x=>'<li><strong>'+esc(label(x.slotId))+'</strong><br>教科：'+esc(x.subject)+' <span class="published-cancelled-label">取消済み</span></li>').join('')+'</ul></section>';
   h+='<details><summary>提出した受講可能日時（'+p.candidateSlotIds.length+'候補）</summary>'+lis(p.candidateSlotIds)+'</details>';
@@ -375,7 +378,7 @@ function choose() {
   return `<div class="row"><h2>${editing ? '希望日時を変更' : '希望日時を選択'}</h2><span class="badge">${n}コマ選択中</span></div><p class="muted">希望日時を1コマ以上選んでください。最低コマ数・必須コマ数の指定はありません。</p>${editing ? '<div class="notice">変更を確定するまで、以前に提出した希望枠は保持されます。</div>' : ''}${calendar(true)}<label class="field">保護者から伝えたいこと（任意）<textarea id="remarks" maxlength="1000" placeholder="希望科目や教室への連絡事項など">${esc(remarks)}</textarea></label><div class="actions">${btn('home', '戻る')}${btn('review', editing ? '変更内容を確認' : '提出内容を確認', 'primary', n === 0)}</div>`;
 }
 function review() {
-  if (preference) return `<h2>申し込み内容の最終確認</h2><div class="notice"><strong>生徒：</strong>${esc(name)}<br><strong>講習：</strong>${esc(datedCourseName(data.course.name,data.course.startDate))}<br><strong>受講可能日時：</strong>${selected.size}候補<br><strong>希望受講コマ数：</strong>${esc(desiredCount)}コマ</div><h3>受講可能日時</h3>${lis([...selected].sort())}<p class="muted">保護者から伝えたいこと：${esc(remarks || '（記入なし）')}</p><p class="notice">この時点では授業日時は確定しません。提出後の変更は校舎へ直接ご連絡ください。</p><div class="actions">${btn('backToSelect','選択に戻る')}${btn('submit','申し込みを提出する','primary',!flexibleCountValid())}</div>`;
+  if (preference) return `<h2>申し込み内容の最終確認</h2><div class="notice"><strong>生徒：</strong>${esc(name)}<br><strong>講習：</strong>${esc(datedCourseName(data.course.name,data.course.startDate))}<br><strong>受講可能日時：</strong>${selected.size}候補<br><strong>希望受講コマ数：</strong>${esc(desiredCount)}コマ</div><h3>受講可能日時</h3>${lis([...selected].sort())}<p class="muted">保護者から伝えたいこと：${esc(remarks || '（記入なし）')}</p><p class="notice">この時点では授業日時は確定しません。確定・公開後の時間割確認にもこのQRコードを使用します。提出後の変更は校舎へ直接ご連絡ください。</p><div class="actions">${btn('backToSelect','選択に戻る')}${btn('submit','申し込みを提出する','primary',!flexibleCountValid())}</div>`;
   const before = mode === 'reviewEdit' ? `<h3>変更前の希望日時</h3>${lis(data.booking.wishes)}` : '';
   return `<h2>${mode === 'reviewEdit' ? '希望変更の最終確認' : '提出内容の最終確認'}</h2><div class="notice"><strong>生徒：</strong>${esc(name)}<br><strong>講習：</strong>${esc(datedCourseName(data.course.name, data.course.startDate))}<br><strong>希望コマ数：</strong>${selected.size}コマ</div>${before}<h3>${mode === 'reviewEdit' ? '変更後' : '希望する日時'}</h3>${lis([...selected].sort())}<h3>保護者から伝えたいこと</h3><p class="muted">${esc(remarks || '（記入なし）')}</p><div class="actions">${btn('backToSelect', '選択に戻る')}${btn('submit', mode === 'reviewEdit' ? '希望変更を確定' : '希望日時を提出する', 'primary')}</div>`;
 }
