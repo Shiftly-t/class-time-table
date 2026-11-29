@@ -449,6 +449,43 @@ function render() {
   bind();
   if (busy) setBusy(true);
 }
+// The first flexible response cannot be edited online. Confirm before any RPC.
+let finalResponsePromptOpen=false;
+async function confirmFirstResponse(declined=false) {
+  if(busy||finalResponsePromptOpen||!preference||
+    !flexibleCanChange(data?.phase,flexiblePublication,preference))return false;
+  finalResponsePromptOpen=true;
+  const dialog=document.createElement('dialog');
+  dialog.id='finalResponseConfirmation';
+  dialog.className='dialog final-response-confirmation';
+  dialog.setAttribute('aria-labelledby','finalResponseTitle');
+  dialog.setAttribute('aria-describedby','finalResponseDescription');
+  const focus=document.activeElement;
+  const title=document.createElement('h2');title.id='finalResponseTitle';
+  title.textContent=declined?'不参加回答の確定':'提出の最終確認';
+  const description=document.createElement('div');description.id='finalResponseDescription';
+  const warning=document.createElement('p');
+  warning.textContent='一度提出を確定すると、受付期間内であってもオンラインで変更することはできません。変更をご希望の場合は、校舎へ直接ご連絡いただく必要があります。';
+  const question=document.createElement('p');question.className='final-response-question';
+  question.textContent=declined?'不参加での回答を確定しますか？':'提出を確定しますか？';
+  description.append(warning,question);
+  const actions=document.createElement('div');actions.className='actions';
+  const back=document.createElement('button');back.type='button';back.className='secondary';back.textContent='戻る';back.autofocus=true;
+  const confirm=document.createElement('button');confirm.type='button';confirm.className='primary';confirm.textContent=declined?'不参加を確定する':'提出を確定する';
+  actions.append(back,confirm);dialog.append(title,description,actions);
+  try {
+    return await new Promise(resolve=>{
+      back.addEventListener('click',()=>dialog.close('cancel'),{once:true});
+      confirm.addEventListener('click',()=>dialog.close('confirm'),{once:true});
+      dialog.addEventListener('cancel',event=>{event.preventDefault();dialog.close('cancel');});
+      dialog.addEventListener('close',()=>resolve(dialog.returnValue==='confirm'),{once:true});
+      document.body.append(dialog);dialog.showModal();
+    });
+  } finally {
+    dialog.remove();finalResponsePromptOpen=false;
+    if(focus?.isConnected)focus.focus();
+  }
+}
 function bind() {
   const form = $('nameForm');
   if (form)
@@ -493,7 +530,7 @@ function bind() {
   );
   document.querySelectorAll('[data-act]').forEach((b) =>
     b.addEventListener('click', async () => {
-      if (busy) return;
+      if (busy || finalResponsePromptOpen) return;
       const a = b.dataset.act;
       if (a === 'home') {
         mode = 'home';
@@ -557,7 +594,11 @@ function bind() {
       }
       if (a === 'submit') {
         const edit = mode === 'reviewEdit';
-        if (preference && (!flexibleCountValid() || !flexibleCanChange(data.phase,flexiblePublication,preference))) return;
+        if (preference) {
+          if (!flexibleCountValid() || !flexibleCanChange(data.phase,flexiblePublication,preference)) return;
+          if (!(await confirmFirstResponse())) return;
+          if (busy || !flexibleCountValid() || !flexibleCanChange(data.phase,flexiblePublication,preference)) return;
+        }
         const done = await act(
           preference ? 'preferenceSubmit' : (edit ? 'change' : 'submit'),
           preference ? { candidateSlotIds: [...selected].sort(), desiredCount: Number(desiredCount), remarks, expectedRevision: preference.revision } : { slots: [...selected], remarks },
@@ -570,6 +611,10 @@ function bind() {
         return;
       }
       if (a === 'decline') {
+        if (preference) {
+          if (!(await confirmFirstResponse(true))) return;
+          if (busy || !flexibleCanChange(data.phase,flexiblePublication,preference)) return;
+        }
         const done = await act(preference ? 'preferenceDecline' : 'decline', preference ? { expectedRevision: preference.revision } : {}, '不参加で回答しました。');
         if (done) {
           mode = 'home';

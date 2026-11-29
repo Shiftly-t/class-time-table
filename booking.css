@@ -752,3 +752,10 @@ td button {
 .flexible-pending-notice p+p {margin-top:8px;}
 .flexible-qr-notice {background:#fff;border-color:#dfe5f1;}
 .flexible-qr-notice h3 {margin:0 0 6px;font-size:15px;}
+
+/* First response confirmation: explicit consent, safe default focus, narrow-screen layout. */
+.final-response-confirmation {width:min(460px,calc(100% - 32px));max-height:85dvh;overflow:auto;padding:24px;border:0;border-radius:16px;box-sizing:border-box;overflow-wrap:anywhere;}
+.final-response-confirmation p {line-height:1.8;}
+.final-response-confirmation .final-response-question {font-weight:700;}
+.final-response-confirmation .actions {display:flex;gap:10px;flex-wrap:wrap;}
+.final-response-confirmation .actions button {flex:1 1 140px;min-height:48px;}
