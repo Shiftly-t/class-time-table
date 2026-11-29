@@ -55,12 +55,42 @@ export function validateDraftView(v,s) {
     rowsOk(v.fixed,s.courseId) && rowsOk(v.manualLocks,s.courseId) && Array.isArray(v.warnings));
   return v;
 }
+// Preview and confirmation are read-only. Neither may be treated as a publication receipt.
+const sameRows=(a,b,c)=>rowsOk(a,c)&&rowsOk(b,c)&&a.length===b.length&&
+  new Set(a.map(assignmentKey)).size===a.length&&a.every(r=>contains(b,r));
+const timeOk=t=>typeof t==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t);
+export function validatePublicationPreview(response,view,confirmed=false){
+  const s=view?.state,d=view?.detail,p=response?.preview;
+  ensure(s?.draft?.state==='draft'&&s.draft.revisionMatches&&d&&
+    response?.status===(confirmed?'OFFLINE_PREVIEW_CONFIRMED':'OFFLINE_PUBLICATION_PREVIEW')&&response.published===false&&
+    (!confirmed||response.ledgerApprovalIssued===false)&&p?.schemaVersion===1&&p.courseId===s.courseId&&
+    p.sourceRevision===s.sourceRevision&&p.draftRevision===s.draft.revision&&hex(p.previewId)&&hex(p.snapshotDigest)&&
+    summaryOk(p.summary)&&p.summary.desired===d.summary.desired&&p.summary.assigned===d.summary.assigned&&p.summary.missing===d.summary.missing&&
+    sameRows(p.rows,d.rows,s.courseId)&&p.rows.length>0&&p.rows.every(r=>nat(r.index)&&r.index<=11&&
+      r.slotId===s.courseId+'__'+r.date+'__'+r.index&&timeOk(r.start)&&timeOk(r.end)&&r.start<r.end)&&
+    sameRows(p.fixed,d.fixed,s.courseId)&&sameRows(p.manualLocks,d.manualLocks,s.courseId));
+  ensure(Array.isArray(p.capacityWarnings)&&p.capacityWarnings.length<=6000&&
+    p.capacityWarnings.every(w=>w?.code==='TEACHER_CAPACITY'&&id(w.teacherUid)&&
+      typeof w.slotId==='string'&&p.rows.some(r=>r.slotId===w.slotId&&r.teacherUid===w.teacherUid)&&nat(w.limit)&&w.limit>0&&nat(w.peak)&&w.peak>w.limit)&&
+    new Set(p.capacityWarnings.map(w=>JSON.stringify([w.teacherUid,w.slotId]))).size===p.capacityWarnings.length&&
+    Array.isArray(p.shortfalls)&&p.shortfalls.length<=500&&p.shortfalls.every(x=>id(x.studentId)&&nat(x.remaining)&&x.remaining>0&&
+      nat(x.unknownSubjectCount)&&Array.isArray(x.subjects)&&x.subjects.length<=200&&
+      x.subjects.every(q=>typeof q.subject==='string'&&q.subject.length>0&&q.subject.length<=80&&nat(q.remaining)&&q.remaining>0)&&
+      new Set(x.subjects.map(q=>q.subject)).size===x.subjects.length&&
+      x.unknownSubjectCount+x.subjects.reduce((a,q)=>a+q.remaining,0)===x.remaining)&&
+    new Set(p.shortfalls.map(x=>x.studentId)).size===p.shortfalls.length&&
+    p.shortfalls.reduce((a,x)=>a+x.remaining,0)===p.summary.missing&&
+    Array.isArray(p.longDays)&&p.longDays.length<=6000&&p.longDays.every(x=>id(x.studentId)&&typeof x.date==='string'&&nat(x.count)&&x.count>2&&
+      p.rows.filter(r=>r.studentId===x.studentId&&r.date===x.date).length===x.count)&&
+    p.requires?.capacityOverride===(p.capacityWarnings.length>0)&&p.requires?.partialPlacement===(p.summary.missing>0));
+  return p;
+}
 export function createPlacementWorkspace({api,courseId,isCurrent}) {
-  let view=null;
+  let view=null, publicationReview=null;
   const previewPreferences={};
   const live=()=>ensure(isCurrent());
   async function refresh() {
-    view=null; live();
+    view=null; publicationReview=null; live();
     const state=validateWorkspaceState(await api('placementStateCandidate',{courseId}),courseId); live();
     let detail=null, students=[];
     const base={courseId,expectedSourceRevision:state.sourceRevision};
@@ -73,13 +103,32 @@ export function createPlacementWorkspace({api,courseId,isCurrent}) {
     live(); view={state,detail,students}; return view;
   }
   async function mutate(action,fields) {
-    live(); view=null; await api(action,{courseId,...fields}); live(); return refresh();
+    live(); view=null; publicationReview=null; await api(action,{courseId,...fields}); live(); return refresh();
   }
   function draftFields(){
     const s=view?.state;ensure(s?.draft?.state==='draft'&&s.draft.revisionMatches&&view.detail);
     return {expectedSourceRevision:s.sourceRevision,expectedDraftRevision:s.draft.revision};
   }
-  return {get view(){return view;},previewPreferences,refresh,
+  return {get view(){return view;},get publicationReview(){return publicationReview;},previewPreferences,refresh,
+    async previewPublication(){
+      live();publicationReview=null;
+      const fields=draftFields(),source=view;
+      const p=validatePublicationPreview(await api('placementPreviewCandidate',{courseId,...fields}),source);
+      live();ensure(view===source);publicationReview={preview:p,confirmed:false};return publicationReview;
+    },
+    async confirmPublication({capacityOverride,partialPlacement}){
+      live();
+      const existing=publicationReview,source=view,fields=draftFields();
+      publicationReview=null;
+      ensure(existing&&!existing.confirmed&&typeof capacityOverride==='boolean'&&typeof partialPlacement==='boolean'&&
+        capacityOverride===existing.preview.requires.capacityOverride&&partialPlacement===existing.preview.requires.partialPlacement);
+      const response=await api('placementConfirmPreviewCandidate',{courseId,...fields,previewId:existing.preview.previewId,
+        acceptCapacityOverride:capacityOverride,acceptPartialPlacement:partialPlacement});
+      const p=validatePublicationPreview(response,source,true);
+      live();ensure(view===source&&p.previewId===existing.preview.previewId&&
+        response.confirmed?.capacityOverride===capacityOverride&&response.confirmed?.partialPlacement===partialPlacement);
+      publicationReview={preview:p,confirmed:true};return publicationReview;
+    },
     async edit(remove,add){
       const fields=draftFields(),batch=editBatch(view,remove,add);
       return mutate('placementEditCandidate',{...fields,...batch});
@@ -186,7 +235,52 @@ export function mountPlacementWorkspace(root,{access,controller,guarded,course,r
     partial.append(mode);
     const run=actions('選択した生徒を再最適化',()=>controller.reoptimize([...chosen],mode.value),partial);
     function sync(){run.disabled=blocked||chosen.size===0;}sync();
-    panel.append(partial);add('p','編集内容は下書きに保存されます。正式公開は未接続です。','muted');return panel;
+    panel.append(partial);
+    const review=element(doc,'section',undefined,'panel placement-publication-review');
+    review.append(element(doc,'h3','公開前確認'),element(doc,'p','最新の下書きをサーバーで再検証します。確認を完了しても正式公開は行いません。','muted'));
+    actions('公開前の内容を確認する',()=>controller.previewPublication(),review);
+    const result=controller.publicationReview;
+    if(result){
+      const p=result.preview;
+      const metrics=element(doc,'div',undefined,'placement-review-metrics');
+      for(const [label,value] of [['希望コマ数',p.summary.desired],['配置済み',p.summary.assigned],['未配置',p.summary.missing],['定員超過の枠',p.capacityWarnings.length]]){
+        const m=element(doc,'div');m.append(element(doc,'small',label),element(doc,'strong',value));metrics.append(m);
+      }review.append(metrics);
+      const section=(title,items,format)=>{
+        const box=element(doc,'details');box.open=items.length>0;
+        box.append(element(doc,'summary',title+'（'+items.length+'件）'));
+        if(items.length){const ul=element(doc,'ul');for(const x of items)ul.append(element(doc,'li',format(x)));box.append(ul);}
+        else box.append(element(doc,'p','該当なし','muted'));
+        review.append(box);
+      };
+      section('未配置の生徒',p.shortfalls,x=>(names.get(x.studentId)||x.studentId)+'：残り'+x.remaining+'コマ'+
+        (x.subjects.length?'（'+x.subjects.map(q=>q.subject+' '+q.remaining+'コマ').join('、')+'）':'')+
+        (x.unknownSubjectCount?'／科目未設定 '+x.unknownSubjectCount+'コマ':''));
+      section('講師の定員超過',p.capacityWarnings,w=>(teacherNames.get(w.teacherUid)||w.teacherUid)+' ｜ '+
+        (slotNames.get(w.slotId)||w.slotId)+' ｜ '+w.peak+'人（上限 '+w.limit+'人）');
+      section('生徒の3コマ以上連続',p.longDays,x=>(names.get(x.studentId)||x.studentId)+' ｜ '+x.date+' ｜ '+x.count+'コマ');
+      review.append(element(doc,'p','固定授業 '+(p.fixed.length+p.manualLocks.length)+'件','muted'));
+      showTimetable(review,p.rows,'publication-'+p.previewId);
+      if(result.confirmed){
+        const msg=element(doc,'p','公開前確認済み・未公開です。下書きの変更や再読み込みをすると確認は取り消されます。','placement-review-confirmed');
+        msg.setAttribute('role','status');review.append(msg);
+      } else {
+        const approvals={capacityOverride:false,partialPlacement:false};
+        const checks=element(doc,'div',undefined,'placement-review-approvals');
+        const required=[['capacityOverride','定員超過の内容を確認し、この配置を承認する'],['partialPlacement','未配置の授業が残っていることを確認し、この配置を承認する']];
+        for(const [key,label] of required)if(p.requires[key]){
+          const l=element(doc,'label'),cb=element(doc,'input');cb.type='checkbox';cb.disabled=blocked;
+          cb.addEventListener('change',()=>{approvals[key]=cb.checked;syncApproval();});
+          l.append(cb,element(doc,'span',label));checks.append(l);
+        }
+        review.append(checks);
+        const confirm=actions('公開前確認を完了する',()=>controller.confirmPublication({...approvals}),review);
+        function syncApproval(){confirm.disabled=blocked||required.some(([key])=>p.requires[key]&&!approvals[key]);}syncApproval();
+      }
+    }
+    const publish=element(doc,'button','正式公開（まだ利用できません）','primary');
+    publish.type='button';publish.disabled=true;review.append(publish);panel.append(review);
+    return panel;
   }
   actions(s.comparison?'配置案を再作成する':'自動配置案を作成する',()=>controller.compare());
   if(s.comparison && !s.comparison.revisionMatches){add('p','以前の比較案は古くなっています。再作成してください。','muted');return panel;}
