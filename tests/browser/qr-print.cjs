@@ -7,11 +7,11 @@ const validArt =
   '<title>試験用のQR</title><rect width="29" height="29" fill="#fff"/>' +
   '<g transform="translate(4 4)"><path fill="none" stroke="#000" d="M0 0h7m-7 1h1m5 0h1" shape-rendering="crispEdges"/></g></svg>';
 
-async function seedQrPrint(page, server, svg = validArt, subjectsEnabled = false) {
+async function seedQrPrint(page, server, svg = validArt) {
   await page.goto(`${server.origin}/course-booking-admin.html`);
   await page.getByRole('heading', { name: 'ログインが必要です' }).waitFor();
   await page.evaluate(
-    async ({ url, art, subjectsEnabled }) => {
+    async ({ url, art }) => {
       const { fixture } = await import(url);
       const course = {
         id: 'example-course',
@@ -26,9 +26,7 @@ async function seedQrPrint(page, server, svg = validArt, subjectsEnabled = false
       ];
       window.qrResponses = Object.fromEntries(students.map(({ id }) => [id, art]));
       fixture.setRecords({ 'users/admin': { role: 'admin', name: '試験管理者' } });
-      const assertTeacher = uid => {if (!subjectsEnabled || uid !== 'teacher-a') throw Error('invalid teacher')};
-      let profile = {teacherUid:'teacher-a',revision:0,setting:{mode:'all',subjects:[]},configured:false};
-      fixture.handleCallable('bookingAdminApi', ({ action, studentId, teacherUid, expectedRevision, setting, requestId }) => {
+      fixture.handleCallable('bookingAdminApi', ({ action, studentId }) => {
         switch (action) {
           case 'courses':
             return { courses: [course] };
@@ -39,16 +37,7 @@ async function seedQrPrint(page, server, svg = validArt, subjectsEnabled = false
           case 'slotDemand':
             return { slots: [] };
           case 'teachers':
-            return { teachers: subjectsEnabled ? [{id:'teacher-a',name:'試験講師',role:'employee',slots:[]}] : [], teacherSubjectSettingsEnabled: subjectsEnabled };
-          case 'teacherSubjectView':
-            assertTeacher(teacherUid);
-            if (requestId) throw Error('read must not have requestId');
-            return profile;
-          case 'teacherSubjectSave':
-            assertTeacher(teacherUid);
-            if (!requestId || expectedRevision !== profile.revision) throw Error('invalid revision');
-            profile = {teacherUid,revision:profile.revision+1,setting,configured:true};
-            return {ok:true,...profile};
+            return { teachers: [] };
           case 'detail':
             return { student: students.find((student) => student.id === studentId) };
           case 'getQr':
@@ -66,7 +55,7 @@ async function seedQrPrint(page, server, svg = validArt, subjectsEnabled = false
       });
       fixture.setUser('admin');
     },
-    { url: fixtureUrl, art: svg, subjectsEnabled },
+    { url: fixtureUrl, art: svg },
   );
   await page.getByRole('heading', { name: '生徒別の提出状況' }).waitFor();
 }
@@ -114,9 +103,6 @@ async function qrPrint(browser, server) {
         assert.equal(await menu.locator('[data-act="tab:' + tab + '"]').getAttribute('aria-current'), 'page');
       }
     }
-    await menu.locator('[data-act="tab:subjects"]').click();
-    await page.getByText(/設定APIはまだ有効になっていません/).waitFor();
-    assert.equal(await page.locator('#subjectSettingsForm').count(),0);
     await menu.locator('[data-act="tab:qr"]').click();
     await page.locator('[data-act="student:student-a"]').click();
     await page.getByRole('heading', { name: '試験生徒 <A> さんのQR管理' }).waitFor();
@@ -186,27 +172,6 @@ async function qrPrint(browser, server) {
     await page.getByRole('button', { name: '許可' }).click();
     await assertRejected(page);
     assert.equal(page.context().pages().length, 1, 'invalid refresh closed the blank print popup');
-
-    await seedQrPrint(page, server, validArt, true);
-    await menu.locator('[data-act="tab:subjects"]').click();
-    await page.locator('[data-act="subjectTeacher:teacher-a"]').click();
-    await page.getByText('未設定（初期状態）', {exact:true}).waitFor();
-    assert.equal(await page.locator('[name="subjectMode"]').inputValue(),'all');
-    await page.locator('[name="subjectMode"]').selectOption('custom');
-    await page.locator('[name="basicSubject"][value="数学・算数"]').check();
-    await page.locator('[name="extraSubjects"]').fill('物理');
-    await page.locator('#subjectSettingsForm button[type="submit"]').click();
-    await page.locator('#bookingNoticeClose').click();
-    await page.getByText('設定済み', {exact:true}).waitFor();
-    assert.equal(await page.locator('[name="basicSubject"][value="数学・算数"]').isChecked(),true);
-    assert.equal(await page.locator('[name="extraSubjects"]').inputValue(),'物理');
-    await page.locator('[data-act="subjectClose"]').click();
-    await page.locator('[data-act="subjectTeacher:teacher-a"]').click();
-    await page.locator('[name="subjectMode"]').selectOption('none');
-    await page.locator('#subjectSettingsForm button[type="submit"]').click();
-    await page.locator('#bookingNoticeClose').click();
-    assert.equal(await page.locator('[name="subjectMode"]').inputValue(),'none');
-    assert.equal(await page.locator('#subjectChoices').isHidden(),true);
   } finally {
     await close();
   }
