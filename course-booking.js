@@ -3,7 +3,7 @@ import {
   getFunctions,
   httpsCallable,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-functions.js';
-import { readPublicBookingView } from './booking-public-response.js';
+import { readPublicBookingView, readPublicPreference } from './booking-public-response.js';
 import { createBookingTransport } from './booking-transport.js';
 import * as config from './config.js';
 import { firebaseTargetForPage } from './firebase-target.js';
@@ -33,6 +33,8 @@ let name = '',
   data = null,
   selected = new Set(),
   remarks = '',
+  preference = null,
+  desiredCount = '',
   mode = 'home',
   calendarMode = 'list',
   busy = false,
@@ -243,7 +245,14 @@ function lis(arr) {
   return `<ul class="entrylist">${arr.map((id) => `<li>${esc(label(id))}</li>`).join('')}</ul>`;
 }
 async function reload() {
-  data = readPublicBookingView(await api('view'));
+  const next = readPublicBookingView(await api('view'));
+  if (next.bookingMode != null && !['fixed', 'flexible'].includes(next.bookingMode))
+    throw new Error('受付方式を確認できません。教室へお問い合わせください。');
+  const nextPreference = next.bookingMode === 'flexible'
+    ? readPublicPreference(await api('preferenceView'), ids.courseId)
+    : null;
+  data = next;
+  preference = nextPreference;
   $('title').textContent = `${datedCourseName(data.course.name, data.course.startDate)}｜予約・確認`;
   render();
 }
@@ -251,7 +260,7 @@ function login() {
   return `<h2>生徒情報の確認</h2><p class="muted">QRコードに記載されている生徒のお名前を入力してください。</p><form id="nameForm"><label class="field">生徒氏名<input id="nameInput" type="text" autocomplete="name" required maxlength="100" placeholder="例：山田 太郎"></label><div class="actions"><button class="primary">確認して次へ</button></div></form><p class="hint">氏名入力は確認用です。QRコードは他人と共有しないでください。</p>`;
 }
 function home() {
-  const b = data.booking;
+  const b = preference || data.booking;
   const phase = data.phase,
     answered = b.status === 'submitted',
     declined = b.status === 'declined';
@@ -267,12 +276,12 @@ function home() {
       h +
       `<div class="divider"></div><span class="badge gray">不参加で回答済み</span><h3>今回は講習に参加しない回答を受け付けています。</h3>${phase === 'open' ? `<div class="actions">${btn('join', '参加に変更して希望日時を選ぶ', 'primary')}</div>` : '<p class="muted">締切後の変更は教室へ直接お問い合わせください。</p>'}`
     );
-  if (answered) return h + submitted();
+  if (answered) return h + (preference ? flexibleSubmitted() : submitted());
   if (phase === 'closed')
     return h + '<div class="notice">受付期間は終了しました。未回答の場合は教室へ直接ご連絡ください。</div>';
   return (
     h +
-    `<div class="divider"></div><h2>講習への参加について</h2><div class="grid2" style="margin-top:12px"><button type="button" data-act="join" class="choice"><strong>参加する</strong><small>希望する日時を自由に選択する</small></button><button type="button" data-act="declineReview" class="choice"><strong>今回は参加しない</strong><small>不参加として回答する</small></button></div>`
+    `<div class="divider"></div><h2>講習への参加について</h2><div class="grid2" style="margin-top:12px"><button type="button" data-act="join" class="choice"><strong>参加する</strong><small>${preference ? '受講可能な日時と希望コマ数を提出する' : '希望する日時を自由に選択する'}</small></button><button type="button" data-act="declineReview" class="choice"><strong>今回は参加しない</strong><small>不参加として回答する</small></button></div>`
   );
 }
 function calendar(choose) {
@@ -283,7 +292,7 @@ function calendar(choose) {
     if (!grouped.has(s.date)) grouped.set(s.date, []);
     grouped.get(s.date).push(s);
   }
-  const curr = new Set(data.booking.wishes || []);
+  const curr = new Set(preference ? [] : data.booking.wishes || []);
   return [...grouped.entries()]
     .map(
       ([d, ss]) =>
@@ -292,21 +301,31 @@ function calendar(choose) {
             const checked = selected.has(s.id),
               was = curr.has(s.id),
               full = (s.remaining ?? 0) < 1 && !was,
-              disabled = s.disabled || !choose || full;
+              disabled = !choose || ((s.disabled || full) && !(preference && checked));
             return choose
-              ? `<button type="button" class="slot ${full ? 'full' : ''}" data-slot="${esc(s.id)}" aria-pressed="${checked}" ${disabled ? 'disabled' : ''}><strong>${esc(s.start)}〜${esc(s.end)}</strong><small>${checked ? '✓ 選択中' : s.disabled ? '休講' : full ? '満席' : '残り' + esc(s.remaining ?? 0) + '枠'}</small></button>`
+              ? `<button type="button" class="slot ${full ? 'full' : ''}" data-slot="${esc(s.id)}" aria-pressed="${checked}" ${disabled ? 'disabled' : ''}><strong>${esc(s.start)}〜${esc(s.end)}</strong><small>${checked ? '✓ 選択中' : s.disabled ? '休講' : full ? (preference ? '空きなし' : '満席') : preference ? '選択可能' : '残り' + esc(s.remaining ?? 0) + '枠'}</small></button>`
               : `<div class="slot ${s.disabled ? 'full' : ''}"><strong>${esc(s.start)}〜${esc(s.end)}</strong>${!s.disabled && data.phase !== 'before' ? `<small>残り${esc(s.remaining)}枠</small>` : ''}</div>`;
           })
           .join('')}</div></div>`,
     )
     .join('');
 }
+function flexibleCountValid() {
+  const n = Number(desiredCount);
+  return /^\d+$/.test(desiredCount) && Number.isSafeInteger(n) && n >= 1 && n <= selected.size && selected.size <= 200 && [...selected].every(id => {const s = slots().get(id); return s && !s.disabled && Number.isSafeInteger(s.remaining) && s.remaining > 0;});
+}
+function flexibleSubmitted() {
+  const p = preference;
+  return `<div class="divider"></div><span class="badge ok">申し込み提出済み</span><div class="statrow"><div class="stat"><strong>${p.candidateSlotIds.length}</strong><small>受講可能候補</small></div><div class="stat"><strong>${p.desiredCount}</strong><small>希望受講コマ</small></div></div><h3>提出した受講可能日時</h3>${lis(p.candidateSlotIds)}<p class="muted">保護者から伝えたいこと：${esc(p.remarks || '（記入なし）')}</p><div class="notice">提出は授業の確定ではありません。教室が正式な日時を調整します。</div>${data.phase === 'open' ? `<div class="actions">${btn('edit','申し込み内容を変更する')}${btn('declineReview','不参加に変更する')}</div>` : ''}`;
+}
 function choose() {
   const editing = mode === 'edit';
   const n = selected.size;
+  if (preference) return `<div class="row"><h2>${editing ? '申し込み内容を変更' : '受講可能日時を選択'}</h2><span class="badge">${n}候補</span></div><p class="muted">受講可能な日時を多めに選んでください。希望受講数以上、できれば1.5〜2倍の候補を選ぶと調整しやすくなります。</p>${calendar(true)}<label class="field">実際に希望する受講コマ数<input id="desiredCount" type="number" inputmode="numeric" min="1" max="${Math.max(1,n)}" step="1" value="${esc(desiredCount)}"></label><p class="hint">候補日時すべてが予約されるわけではありません。${n}候補から希望数を調整します。</p><label class="field">保護者から伝えたいこと（任意）<textarea id="remarks" maxlength="1000">${esc(remarks)}</textarea></label><div class="actions">${btn('home','戻る')}${btn('review','申し込み内容を確認','primary',!flexibleCountValid())}</div>`;
   return `<div class="row"><h2>${editing ? '希望日時を変更' : '希望日時を選択'}</h2><span class="badge">${n}コマ選択中</span></div><p class="muted">希望日時を1コマ以上選んでください。最低コマ数・必須コマ数の指定はありません。</p>${editing ? '<div class="notice">変更を確定するまで、以前に提出した希望枠は保持されます。</div>' : ''}${calendar(true)}<label class="field">保護者から伝えたいこと（任意）<textarea id="remarks" maxlength="1000" placeholder="希望科目や教室への連絡事項など">${esc(remarks)}</textarea></label><div class="actions">${btn('home', '戻る')}${btn('review', editing ? '変更内容を確認' : '提出内容を確認', 'primary', n === 0)}</div>`;
 }
 function review() {
+  if (preference) return `<h2>申し込み内容の最終確認</h2><div class="notice"><strong>生徒：</strong>${esc(name)}<br><strong>講習：</strong>${esc(datedCourseName(data.course.name,data.course.startDate))}<br><strong>受講可能日時：</strong>${selected.size}候補<br><strong>希望受講コマ数：</strong>${esc(desiredCount)}コマ</div><h3>受講可能日時</h3>${lis([...selected].sort())}<p class="muted">保護者から伝えたいこと：${esc(remarks || '（記入なし）')}</p><p class="notice">この時点では授業日時は確定しません。</p><div class="actions">${btn('backToSelect','選択に戻る')}${btn('submit','申し込みを提出する','primary',!flexibleCountValid())}</div>`;
   const before = mode === 'reviewEdit' ? `<h3>変更前の希望日時</h3>${lis(data.booking.wishes)}` : '';
   return `<h2>${mode === 'reviewEdit' ? '希望変更の最終確認' : '提出内容の最終確認'}</h2><div class="notice"><strong>生徒：</strong>${esc(name)}<br><strong>講習：</strong>${esc(datedCourseName(data.course.name, data.course.startDate))}<br><strong>希望コマ数：</strong>${selected.size}コマ</div>${before}<h3>${mode === 'reviewEdit' ? '変更後' : '希望する日時'}</h3>${lis([...selected].sort())}<h3>保護者から伝えたいこと</h3><p class="muted">${esc(remarks || '（記入なし）')}</p><div class="actions">${btn('backToSelect', '選択に戻る')}${btn('submit', mode === 'reviewEdit' ? '希望変更を確定' : '希望日時を提出する', 'primary')}</div>`;
 }
@@ -398,8 +417,19 @@ function bind() {
         setBusy(false);
       }
     });
+  const countInput = $('desiredCount');
+  if (countInput) countInput.addEventListener('input', () => {
+    if (busy) return;
+    desiredCount = countInput.value;
+    const next = document.querySelector('[data-act="review"]');
+    if (next) {
+      next.disabled = !flexibleCountValid();
+      next.dataset.disabled = next.disabled ? '1' : '0';
+    }
+  });
   document.querySelectorAll('[data-slot]').forEach((b) =>
     b.addEventListener('click', () => {
+      if (busy) return;
       const k = b.dataset.slot;
       if (selected.has(k)) selected.delete(k);
       else selected.add(k);
@@ -410,6 +440,7 @@ function bind() {
   );
   document.querySelectorAll('[data-act]').forEach((b) =>
     b.addEventListener('click', async () => {
+      if (busy) return;
       const a = b.dataset.act;
       if (a === 'home') {
         mode = 'home';
@@ -419,13 +450,15 @@ function bind() {
       if (a === 'join') {
         selected = new Set();
         remarks = '';
+        desiredCount = '';
         mode = 'choose';
         render();
         return;
       }
       if (a === 'edit') {
-        selected = new Set(data.booking.wishes);
-        remarks = data.booking.remarks ?? '';
+        selected = new Set(preference ? preference.candidateSlotIds : data.booking.wishes);
+        remarks = (preference || data.booking).remarks ?? '';
+        desiredCount = preference ? String(preference.desiredCount) : '';
         mode = 'edit';
         render();
         return;
@@ -433,6 +466,10 @@ function bind() {
       if (a === 'review') {
         const x = $('remarks');
         if (x) remarks = x.value;
+        if (preference && !flexibleCountValid()) {
+          notify('選択可能な候補日時と希望コマ数を確認してください。', true);
+          return;
+        }
         if (!selected.size) {
           notify('1コマ以上選択してください', true);
           return;
@@ -458,9 +495,10 @@ function bind() {
       }
       if (a === 'submit') {
         const edit = mode === 'reviewEdit';
+        if (preference && !flexibleCountValid()) return;
         const done = await act(
-          edit ? 'change' : 'submit',
-          { slots: [...selected], remarks },
+          preference ? (edit ? 'preferenceChange' : 'preferenceSubmit') : (edit ? 'change' : 'submit'),
+          preference ? { candidateSlotIds: [...selected].sort(), desiredCount: Number(desiredCount), remarks, expectedRevision: preference.revision } : { slots: [...selected], remarks },
           edit ? '希望を変更しました。' : '希望日時を提出しました。',
         );
         if (done) {
@@ -470,7 +508,7 @@ function bind() {
         return;
       }
       if (a === 'decline') {
-        const done = await act('decline', {}, '不参加で回答しました。');
+        const done = await act(preference ? 'preferenceDecline' : 'decline', preference ? { expectedRevision: preference.revision } : {}, '不参加で回答しました。');
         if (done) {
           mode = 'home';
           render();
