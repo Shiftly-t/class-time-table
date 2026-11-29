@@ -2,7 +2,7 @@
 const reads = new Set([
   'placementInputCandidate', 'placementDraftViewCandidate',
   'placementPreviewCandidate', 'placementConfirmPreviewCandidate',
-  'placementStateCandidate', 'placementComparisonViewCandidate',
+  'placementStateCandidate', 'placementComparisonViewCandidate', 'placementPreferenceViewCandidate',
 ]);
 const drafts = new Set(['placementSelectCandidate','placementEditCandidate',
   'placementLocksCandidate','placementReoptimizeCandidate','placementRebindCandidate']);
@@ -11,7 +11,7 @@ const nat = x => Number.isSafeInteger(x) && x >= 0;
 export const placementRead = action => reads.has(action);
 export const placementPublishBlocked = action =>
   ['placementPublishCandidate','publishPlacementCandidate'].includes(action);
-function quotaKey(list) {
+export function quotaKey(list) {
   if (!Array.isArray(list) || list.length > 200) throw Error('Invalid quotas');
   const seen = new Set();
   const rows = list.map(v => {
@@ -30,6 +30,20 @@ function quotaKey(list) {
 export function placementMutationResult(d,q) {
   const a=q.action;
   if (placementPublishBlocked(a)) return false;
+  if (a==='placementPreferenceSaveCandidate') {
+    try {
+      const p=d?.preference;
+      return d?.ok===true&&d.status==='OFFLINE_CAMPUS_PREFERENCE'&&d.published===false&&
+        d.courseId===q.courseId&&d.studentId===q.studentId&&
+        nat(q.expectedSourceRevision)&&d.sourceRevision===q.expectedSourceRevision+1&&
+        nat(q.expectedPreferenceRevision)&&p?.revision===q.expectedPreferenceRevision+1&&
+        nat(q.expectedSubjectRevision)&&d.subjectRevision===q.expectedSubjectRevision+1&&
+        p.status===q.status&&p.desiredCount===q.desiredCount&&p.remarks===q.remarks.trim()&&
+        Array.isArray(p.candidateSlotIds)&&Array.isArray(q.candidateSlotIds)&&
+        JSON.stringify([...p.candidateSlotIds].sort())===JSON.stringify([...q.candidateSlotIds].sort())&&
+        quotaKey(d.subjectCounts)===quotaKey(q.subjectCounts);
+    } catch { return false; }
+  }
   if (a==='placementSubjectsSaveCandidate') {
     try {
       return d?.ok===true && d.courseId===q.courseId && d.studentId===q.studentId &&

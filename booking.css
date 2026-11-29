@@ -759,3 +759,8 @@ td button {
 .final-response-confirmation .final-response-question {font-weight:700;}
 .final-response-confirmation .actions {display:flex;gap:10px;flex-wrap:wrap;}
 .final-response-confirmation .actions button {flex:1 1 140px;min-height:48px;}
+
+.campus-preference{min-width:0;max-width:100%;}
+.campus-preference .slot input{width:20px;min-height:20px;flex:none;}
+.campus-preference .actions{flex-wrap:wrap;}
+.campus-preference .actions select{min-width:0;max-width:100%;}
