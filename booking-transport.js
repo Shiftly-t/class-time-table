@@ -1,4 +1,5 @@
 import { readPublicPreference } from './booking-public-response.js';
+import { placementRead, placementMutationResult, placementPublishBlocked } from './placement-workspace-contract.js';
 
 // Shared booking RPC safety. Never persist QR credentials or blindly resend an
 // uncertain mutation: legacy endpoints may ignore requestId entirely.
@@ -43,6 +44,8 @@ const blocked = (message) => Object.assign(Error(message), { code: 'booking/resu
 // Keep both the deployed booking contract and the migrated seasonal contract.
 const confirmedMutation = (response, request) => {
   const d = response?.data;
+  const placement = placementMutationResult(d,request);
+  if (placement !== undefined) return placement;
   if (request.action === 'teacherSubjectSave') {
     const canonical = (setting) => {
       if (!setting || !['all','custom','none'].includes(setting.mode) ||
@@ -89,7 +92,7 @@ const confirmedMutation = (response, request) => {
     );
   return d?.ok === true;
 };
-export const bookingMutation = (action) => !READS.has(action);
+export const bookingMutation = (action) => !READS.has(action) && !placementRead(action);
 export function createBookingTransport({ call, getSession, newRequestId = () => crypto.randomUUID() }) {
   let session = null,
     generation = 0,
@@ -125,6 +128,8 @@ export function createBookingTransport({ call, getSession, newRequestId = () => 
     async call(fields) {
       const epoch = sync(),
         mutation = bookingMutation(fields.action);
+      if (placementPublishBlocked(fields.action))
+        throw Object.assign(Error('講習の新方式の公開処理はまだ有効化されていません。'), { code: 'booking/unsupported-operation' });
       if (['setTeacherLimit', 'setCapacity'].includes(fields.action))
         throw Object.assign(
           Error('個別定員の変更は廃止しました。講習の勤務希望と予約停止設定で調整してください。'),

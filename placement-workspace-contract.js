@@ -1,0 +1,61 @@
+// STEP 16-C: placement transport contract; not a mounted UI or activation gate.
+const reads = new Set([
+  'placementInputCandidate', 'placementDraftViewCandidate',
+  'placementPreviewCandidate', 'placementConfirmPreviewCandidate',
+  'placementStateCandidate', 'placementComparisonViewCandidate',
+]);
+const drafts = new Set(['placementSelectCandidate','placementEditCandidate',
+  'placementLocksCandidate','placementReoptimizeCandidate','placementRebindCandidate']);
+const hex = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+const nat = x => Number.isSafeInteger(x) && x >= 0;
+export const placementRead = action => reads.has(action);
+export const placementPublishBlocked = action =>
+  ['placementPublishCandidate','publishPlacementCandidate'].includes(action);
+function quotaKey(list) {
+  if (!Array.isArray(list) || list.length > 200) throw Error('Invalid quotas');
+  const seen = new Set();
+  const rows = list.map(v => {
+    if (!v || typeof v.subject !== 'string' || v.subject.length > 80 ||
+        !Number.isSafeInteger(v.count) || v.count < 1) throw Error('Invalid quota');
+    let subject = v.subject.normalize('NFKC').trim().replace(/\s+/gu,' ');
+    if (!subject || subject.length > 80 || /[\x00-\x1f\x7f]/u.test(subject)) throw Error('Invalid subject');
+    if (['数学','算数','数学・算数','算数・数学'].includes(subject)) subject='数学・算数';
+    if (seen.has(subject)) throw Error('Duplicate subject');
+    seen.add(subject);
+    return [subject,v.count];
+  });
+  return JSON.stringify(rows.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0));
+}
+// undefined means not a placement mutation; false means result is unconfirmed.
+export function placementMutationResult(d,q) {
+  const a=q.action;
+  if (placementPublishBlocked(a)) return false;
+  if (a==='placementSubjectsSaveCandidate') {
+    try {
+      return d?.ok===true && d.courseId===q.courseId && d.studentId===q.studentId &&
+        nat(q.expectedRevision) && d.revision===q.expectedRevision+1 &&
+        d.preferenceRevision===q.expectedPreferenceRevision && nat(d.unknownCount) &&
+        quotaKey(d.subjectCounts)===quotaKey(q.subjectCounts);
+    } catch { return false; }
+  }
+  if (a!=='placementCompareCandidate' && !drafts.has(a)) return undefined;
+  if (!d || d.published!==false || !nat(q.expectedSourceRevision) ||
+      !nat(d.sourceRevision) || d.sourceRevision!==q.expectedSourceRevision+1 ||
+      !nat(q.expectedDraftRevision)) return false;
+  if (a==='placementCompareCandidate') {
+    return q.expectedDraftRevision===0 && d.status==='OFFLINE_COMPARISON_STAGED' &&
+      hex(d.comparisonId) && Array.isArray(d.plans) && d.plans.length>0 && d.plans.length<=5 &&
+      d.plans.every(p=>hex(p?.planId)) && new Set(d.plans.map(p=>p.planId)).size===d.plans.length;
+  }
+  const expected=q.expectedDraftRevision+1;
+  if (a==='placementRebindCandidate')
+    return d.status==='OFFLINE_DRAFT_REBOUND' && d.courseId===q.courseId && d.draftRevision===expected;
+  return d.status==='OFFLINE_DRAFT_STAGED' && nat(d.draftRevision) &&
+    (d.draftRevision===expected ||
+      (a==='placementReoptimizeCandidate' && d.draftRevision===q.expectedDraftRevision));
+}
+// UI must use a trusted environment selection, not a query parameter or stored flag.
+export function placementWorkspaceAvailable({isQa,capabilities,role}) {
+  return isQa===true && ['admin','owner'].includes(role) &&
+    capabilities?.protocolVersion===2 && capabilities?.placementApiEnabled===true;
+}
