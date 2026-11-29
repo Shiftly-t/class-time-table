@@ -9,6 +9,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-functions.js';
 import { createBookingTransport } from './booking-transport.js';
 import { createPlacementWorkspace, mountPlacementWorkspace } from './placement-workspace-ui.js';
+import { placementPublicationAvailable } from './placement-workspace-contract.js';
 import { createCampusController,mountCampusPreference } from './campus-preference-ui.js';
 import * as config from './config.js';
 import { firebaseTargetForPage } from './firebase-target.js';
@@ -57,9 +58,12 @@ let placementController=null, campusController=null, placementCapabilities=null,
 const placementQa = location.origin==='https://shiftly-t-test.web.app' &&
   document.documentElement.dataset.shiftlyEnvironment==='qa' && firebaseConfig.projectId==='shiftly-t-test' &&
   databaseId==='shiftly-qa-v1' && callableNames.bookingAdmin==='qaBookingAdminApi';
+const canPublishPlacement=c=>authorized&&courseId===c&&settings?.bookingMode==='flexible'&&
+  placementPublicationAvailable({isQa:placementQa,role:staffRole,capabilities:placementCapabilities});
 const transport = createBookingTransport({
   call,
   getSession: () => (authorized ? 'staff:' + authEpoch : null),
+  canPublish: fields=>canPublishPlacement(fields.courseId),
 });
 function clearPrintPreparation() {
   printItems = [];
@@ -210,6 +214,7 @@ function note(msg, isError = false, showSuccess = false) {
       guarded('送信結果の確認', async () => {
         clearPrintPreparation();
         await transport.confirmPending();
+        placementController=null;campusController=null;
         await reloadCourse();
       }),
     );
@@ -432,6 +437,7 @@ async function reloadCourse(nextCourseId = courseId, nextStudentId = studentId) 
   studentId = selectedStudentId;
   detail = nextDetail;
   if(placementQa && settings?.bookingMode==='flexible') {
+    placementCapabilities=null;
     try {
       const caps=await api('capabilities',{courseId:nextCourseId});
       if(epoch===authEpoch && authorized && courseId===nextCourseId) placementCapabilities=caps;
@@ -659,10 +665,12 @@ function render() {
   if (placementQa && settings?.bookingMode==='flexible' && placementCapabilities?.placementApiEnabled===true && tab==='dashboard') {
     if (!placementController) {
       const c=courseId, epoch=authEpoch;
-      placementController=createPlacementWorkspace({api,courseId:c,isCurrent:()=>authorized && epoch===authEpoch && courseId===c});
+      placementController=createPlacementWorkspace({api,courseId:c,isCurrent:()=>authorized && epoch===authEpoch && courseId===c,
+        canPublish:()=>epoch===authEpoch&&canPublishPlacement(c)});
     }
     const panel=mountPlacementWorkspace($('app'),{access:{isQa:placementQa,capabilities:placementCapabilities,role:staffRole},
-      controller:placementController,guarded,course,roster,teachers,slots:demand,blocked:busy||transport.hasPending()});
+      controller:placementController,guarded,course,roster,teachers,slots:demand,blocked:busy||transport.hasPending(),
+      onPublished:async()=>{campusController=null;await reloadCourse();}});
     if(panel) $('app').append(panel);
   }
 }

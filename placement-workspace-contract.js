@@ -9,8 +9,8 @@ const drafts = new Set(['placementSelectCandidate','placementEditCandidate',
 const hex = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
 const nat = x => Number.isSafeInteger(x) && x >= 0;
 export const placementRead = action => reads.has(action);
-export const placementPublishBlocked = action =>
-  ['placementPublishCandidate','publishPlacementCandidate'].includes(action);
+export const placementPublishBlocked = (action,enabled=false) =>
+  action==='publishPlacementCandidate'||(action==='placementPublishCandidate'&&enabled!==true);
 export function quotaKey(list) {
   if (!Array.isArray(list) || list.length > 200) throw Error('Invalid quotas');
   const seen = new Set();
@@ -29,7 +29,15 @@ export function quotaKey(list) {
 // undefined means not a placement mutation; false means result is unconfirmed.
 export function placementMutationResult(d,q) {
   const a=q.action;
-  if (placementPublishBlocked(a)) return false;
+  if (a==='publishPlacementCandidate') return false;
+  if (a==='placementPublishCandidate') return !!d&&d.protocolVersion===2&&d.status==='PLACEMENT_PUBLISHED'&&
+    d.ok===true&&d.published===true&&typeof q.courseId==='string'&&q.courseId.length>0&&d.courseId===q.courseId&&
+    typeof q.requestId==='string'&&/^[\w-]{1,80}$/.test(q.requestId)&&d.requestId===q.requestId&&
+    hex(q.previewId)&&d.previewId===q.previewId&&nat(q.expectedSourceRevision)&&nat(q.expectedDraftRevision)&&
+    q.expectedDraftRevision>0&&nat(d.sourceRevision)&&d.sourceRevision===q.expectedSourceRevision+1&&
+    nat(d.draftRevision)&&d.draftRevision===q.expectedDraftRevision+1&&
+    typeof q.acceptCapacityOverride==='boolean'&&typeof q.acceptPartialPlacement==='boolean'&&
+    nat(d.count)&&d.count>0&&nat(d.exceptionCount);
   if (['placementResubmissionGrantCandidate','placementResubmissionRevokeCandidate'].includes(a)) {
     const grant=a==='placementResubmissionGrantCandidate';
     return d?.ok===true&&d.status==='OFFLINE_CAMPUS_PREFERENCE'&&d.published===false&&
@@ -87,4 +95,8 @@ export function placementMutationResult(d,q) {
 export function placementWorkspaceAvailable({isQa,capabilities,role}) {
   return isQa===true && ['admin','owner'].includes(role) &&
     capabilities?.protocolVersion===2 && capabilities?.placementApiEnabled===true;
+}
+
+export function placementPublicationAvailable(access) {
+  return !!access&&placementWorkspaceAvailable(access)&&access.capabilities?.placementPublicationEnabled===true;
 }

@@ -61,3 +61,29 @@ test('legacy acknowledgement path remains intact',async()=>{
  const {createBookingTransport}=await transport();const t=createBookingTransport({getSession:()=> 'u',newRequestId:()=> 'r',call:async()=>({data:{ok:true}})});
  await t.call({action:'confirm'});assert.equal(t.commits(),1);
 });
+
+const pub={action:'placementPublishCandidate',courseId:'course',expectedSourceRevision:8,expectedDraftRevision:2,
+ previewId:hash,acceptCapacityOverride:true,acceptPartialPlacement:false};
+const pubReceipt={protocolVersion:2,status:'PLACEMENT_PUBLISHED',ok:true,published:true,courseId:'course',requestId:'r',
+ previewId:hash,sourceRevision:9,draftRevision:3,count:1,exceptionCount:1};
+test('publication capability requires QA staff and both explicit capabilities',async()=>{
+ const {placementPublicationAvailable:f}=await load();const a={isQa:true,role:'admin',capabilities:{protocolVersion:2,placementApiEnabled:true,placementPublicationEnabled:true}};
+ assert.equal(f(a),true);assert.equal(f({...a,role:'owner'}),true);for(const b of [{...a,isQa:false},{...a,role:'employee'},{...a,capabilities:{...a.capabilities,placementPublicationEnabled:false}},{...a,capabilities:{...a.capabilities,placementApiEnabled:false}}])assert.equal(f(b),false);
+});
+test('official receipt binds the request identity, review revision and count',async()=>{
+ const {placementMutationResult:f}=await load();const q={...pub,requestId:'r'};assert.equal(f(pubReceipt,q),true);
+ for(const p of [{published:false},{status:'OFFLINE_PUBLICATION_STAGED'},{protocolVersion:3},{requestId:'other'},{courseId:'other'},{previewId:'b'.repeat(64)},{sourceRevision:8},{draftRevision:2},{count:0},{exceptionCount:-1}])assert.equal(f({...pubReceipt,...p},q),false);
+ assert.equal(f(pubReceipt,{...q,acceptPartialPlacement:undefined}),false);
+});
+test('transport enables only the official route with live capability and verified receipt',async()=>{
+ const {createBookingTransport}=await transport();let enabled=false,calls=0;
+ const t=createBookingTransport({getSession:()=> 'u',canPublish:()=>enabled,newRequestId:()=> 'r',call:async q=>{calls++;assert.equal(q.requestId,'r');return {data:pubReceipt}}});
+ await assert.rejects(t.call(pub));enabled=true;await assert.rejects(t.call({...pub,action:'publishPlacementCandidate'}));assert.equal(calls,0);
+ await t.call(pub);assert.equal(calls,1);assert.equal(t.commits(),1);assert.equal(t.hasPending(),false);
+});
+test('uncertain publication is not repeated; request status recovers committed operation',async()=>{
+ const {createBookingTransport}=await transport();let calls=[];
+ const t=createBookingTransport({getSession:()=> 'u',canPublish:()=>true,newRequestId:()=> 'r',call:async q=>{calls.push(q);return {data:q.action==='requestStatus'?{protocolVersion:2,committed:true}:{...pubReceipt,requestId:'bad'}}}});
+ await assert.rejects(t.call(pub));assert.equal(t.hasPending(),true);await assert.rejects(t.call(pub));assert.equal(calls.length,1);
+ await t.confirmPending();assert.equal(calls[1].targetRequestId,'r');assert.equal(t.hasPending(),false);assert.equal(t.commits(),1);
+});

@@ -16,3 +16,26 @@ test('wrong preview identity and false confirmation rejected',async()=>{const {w
 test('refresh invalidates confirmation and requires a new preview',async()=>{const {w}=await fixture();await w.previewPublication();await w.confirmPublication(approval);await w.refresh();assert.equal(w.publicationReview,null);await assert.rejects(w.confirmPublication(approval));});
 test('logout prevents approval',async()=>{const {w,logout,calls}=await fixture();await w.previewPublication();logout();await assert.rejects(w.confirmPublication(approval));assert.equal(calls.some(([a])=>a==='placementConfirmPreviewCandidate'),false);});
 test('unexpected approval for clean preview rejected locally',async()=>{const {validatePublicationPreview:f}=await load();const clean={...p,summary:{desired:1,assigned:1,missing:0},capacityWarnings:[],shortfalls:[],requires:{capacityOverride:false,partialPlacement:false}};assert.equal(f({...response,preview:clean},{state,detail:{...detail,summary:clean.summary}}),clean);assert.throws(()=>f({...response,preview:{...clean,requires:{capacityOverride:true,partialPlacement:false}}},{state,detail:{...detail,summary:clean.summary}}));});
+
+async function publishFixture({enabled=true,reply={},fail=false}={}){
+ const {createPlacementWorkspace}=await load();let current=true,published=false,allow=enabled;const calls=[];
+ const w=createPlacementWorkspace({courseId:c,isCurrent:()=>current,canPublish:()=>allow,api:async(a,q)=>{
+   calls.push([a,q]);if(a==='placementStateCandidate')return published?{...state,sourceRevision:4,draft:{state:'published',revision:2,sourceRevision:3,revisionMatches:false}}:state;
+   if(a==='placementDraftViewCandidate')return detail;
+   if(a==='placementInputCandidate')return {sourceRevision:3,raw:{courseId:c,students:[]}};
+   if(a==='placementPreviewCandidate')return response;
+   if(a==='placementConfirmPreviewCandidate')return {status:'OFFLINE_PREVIEW_CONFIRMED',published:false,ledgerApprovalIssued:false,preview:p,confirmed:approval};
+   if(a==='placementPublishCandidate'){if(fail)throw Error('network');published=true;return {protocolVersion:2,status:'PLACEMENT_PUBLISHED',ok:true,published:true,courseId:c,requestId:'req',previewId:p.previewId,sourceRevision:4,draftRevision:2,count:1,exceptionCount:1,...reply};}
+   throw Error('unexpected '+a);
+ }});await w.refresh();return {w,calls,disable:()=>allow=false,logout:()=>current=false};
+}
+test('official publication requires confirmed preview and live capability',async()=>{
+ const x=await publishFixture();await assert.rejects(x.w.publish());await x.w.previewPublication();await assert.rejects(x.w.publish());await x.w.confirmPublication(approval);x.disable();await assert.rejects(x.w.publish());assert.equal(x.calls.some(([a])=>a==='placementPublishCandidate'),false);
+});
+test('official publication binds exact confirmed preview and refreshes published state',async()=>{
+ const {w,calls}=await publishFixture();await w.previewPublication();await w.confirmPublication(approval);const r=await w.publish();assert.equal(r.published,true);assert.equal(w.view.state.draft.state,'published');assert.equal(w.publicationReview,null);
+ assert.deepEqual(calls.find(([a])=>a==='placementPublishCandidate'),['placementPublishCandidate',{courseId:c,expectedSourceRevision:3,expectedDraftRevision:1,previewId:p.previewId,acceptCapacityOverride:true,acceptPartialPlacement:true}]);await assert.rejects(w.publish());
+});
+test('offline, wrong count, or failed publication cannot report success or reuse approval',async()=>{
+ for(const options of [{reply:{published:false}},{reply:{count:2}},{fail:true}]){const {w,calls}=await publishFixture(options);await w.previewPublication();await w.confirmPublication(approval);await assert.rejects(w.publish());assert.equal(w.publicationReview,null);assert.equal(w.view,null);await assert.rejects(w.publish());assert.equal(calls.filter(([a])=>a==='placementPublishCandidate').length,1);}
+});

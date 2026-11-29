@@ -93,7 +93,7 @@ const confirmedMutation = (response, request) => {
   return d?.ok === true;
 };
 export const bookingMutation = (action) => !READS.has(action) && !placementRead(action);
-export function createBookingTransport({ call, getSession, newRequestId = () => crypto.randomUUID() }) {
+export function createBookingTransport({ call, getSession, newRequestId = () => crypto.randomUUID(), canPublish = () => false }) {
   let session = null,
     generation = 0,
     pending = null,
@@ -128,7 +128,7 @@ export function createBookingTransport({ call, getSession, newRequestId = () => 
     async call(fields) {
       const epoch = sync(),
         mutation = bookingMutation(fields.action);
-      if (placementPublishBlocked(fields.action))
+      if (placementPublishBlocked(fields.action,fields.action==='placementPublishCandidate'&&canPublish(fields)===true))
         throw Object.assign(Error('講習の新方式の公開処理はまだ有効化されていません。'), { code: 'booking/unsupported-operation' });
       if (['setTeacherLimit', 'setCapacity'].includes(fields.action))
         throw Object.assign(

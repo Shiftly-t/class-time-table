@@ -1,4 +1,4 @@
-import { placementWorkspaceAvailable } from './placement-workspace-contract.js';
+import { placementWorkspaceAvailable, placementPublicationAvailable, placementMutationResult } from './placement-workspace-contract.js';
 import { mountPlacementPreview } from './placement-timetable-preview.js';
 
 const nat = n => Number.isSafeInteger(n) && n >= 0;
@@ -85,7 +85,7 @@ export function validatePublicationPreview(response,view,confirmed=false){
     p.requires?.capacityOverride===(p.capacityWarnings.length>0)&&p.requires?.partialPlacement===(p.summary.missing>0));
   return p;
 }
-export function createPlacementWorkspace({api,courseId,isCurrent}) {
+export function createPlacementWorkspace({api,courseId,isCurrent,canPublish=()=>false}) {
   let view=null, publicationReview=null;
   const previewPreferences={};
   const live=()=>ensure(isCurrent());
@@ -129,6 +129,23 @@ export function createPlacementWorkspace({api,courseId,isCurrent}) {
         response.confirmed?.capacityOverride===capacityOverride&&response.confirmed?.partialPlacement===partialPlacement);
       publicationReview={preview:p,confirmed:true};return publicationReview;
     },
+    async publish(){
+      live();ensure(canPublish()===true);
+      const current=publicationReview,fields=draftFields();
+      ensure(current?.confirmed===true&&current.preview.sourceRevision===fields.expectedSourceRevision&&
+        current.preview.draftRevision===fields.expectedDraftRevision);
+      const p=current.preview;
+      const payload={courseId,...fields,previewId:p.previewId,acceptCapacityOverride:p.requires.capacityOverride,
+        acceptPartialPlacement:p.requires.partialPlacement};
+      view=null;publicationReview=null;
+      const receipt=await api('placementPublishCandidate',payload);
+      live();
+      // Transport has already verified the exact generated requestId.
+      ensure(placementMutationResult(receipt,{action:'placementPublishCandidate',...payload,requestId:receipt?.requestId})===true&&receipt.count===p.rows.length);
+      const next=await refresh();
+      ensure(next.state.draft?.state==='published'&&next.state.draft.revision>=receipt.draftRevision&&next.state.sourceRevision>=receipt.sourceRevision);
+      return receipt;
+    },
     async edit(remove,add){
       const fields=draftFields(),batch=editBatch(view,remove,add);
       return mutate('placementEditCandidate',{...fields,...batch});
@@ -168,7 +185,7 @@ function element(doc,tag,text,cls) {
   if(cls)n.className=cls;
   return n;
 }
-export function mountPlacementWorkspace(root,{access,controller,guarded,course,roster=[],teachers=[],slots=[],blocked=false}) {
+export function mountPlacementWorkspace(root,{access,controller,guarded,course,roster=[],teachers=[],slots=[],blocked=false,onPublished=async()=>{}}) {
   if(!placementWorkspaceAvailable(access)) return null;
   const doc=root.ownerDocument, panel=element(doc,'section',undefined,'panel');
   panel.id='placementWorkspace';
@@ -278,8 +295,15 @@ export function mountPlacementWorkspace(root,{access,controller,guarded,course,r
         function syncApproval(){confirm.disabled=blocked||required.some(([key])=>p.requires[key]&&!approvals[key]);}syncApproval();
       }
     }
-    const publish=element(doc,'button','正式公開（まだ利用できません）','primary');
-    publish.type='button';publish.disabled=true;review.append(publish);panel.append(review);
+    const enabled=placementPublicationAvailable(access);
+    const publish=element(doc,'button',enabled?'授業日程を正式公開する':'正式公開（まだ利用できません）','primary');
+    publish.type='button';publish.disabled=blocked||!enabled||result?.confirmed!==true;
+    publish.addEventListener('click',()=>{
+      if(publish.disabled||!placementPublicationAvailable(access)||controller.publicationReview!==result||!result?.confirmed)return;
+      if(!doc.defaultView.confirm('確定した授業日程を教室の時間割に反映し、保護者のQR画面に公開します。正式公開しますか？'))return;
+      guarded('正式公開',async()=>{await controller.publish();await onPublished();});
+    });
+    review.append(publish);panel.append(review);
     return panel;
   }
   actions(s.comparison?'配置案を再作成する':'自動配置案を作成する',()=>controller.compare());
