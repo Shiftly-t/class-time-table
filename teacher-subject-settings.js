@@ -11,7 +11,7 @@ export function readTeacherSubjectProfile(value, uid) {
   return {revision:value.revision,configured:value.configured,setting:{mode:p.mode,subjects:[...p.subjects]}};
 }
 export function installTeacherSubjectSettings({root,transport,isAdmin}) {
-  root.innerHTML = '<h3>講習の担当可能科目</h3><p class="muted">未設定の講師は全科目担当可能です。設定は講師単位で次回以降の講習にも適用されます。通常授業の勤務時間には影響しません。</p>' +
+  root.innerHTML = '<h3>各講師の担当可能科目</h3><p class="muted">講師ごとに担当できる科目を設定します。未設定の講師は全科目担当可能です。設定は講師単位で保持され、自動配置時に参照されます。通常勤務時間の設定には影響しません。</p>' +
     '<label>対象講師<select id="subjectTeacherSelect"></select></label><div class="teacher-work-buttons"><button type="button" id="subjectLoad">設定を読み込む</button><button type="button" id="subjectCheck" hidden>送信結果を確認</button></div><p id="subjectStatus" role="status"></p>' +
     '<form id="subjectSettingsForm" hidden><p id="subjectProfileStatus"></p><label>担当範囲<select name="subjectMode"><option value="all">全科目担当可能</option><option value="custom">担当可能科目を指定</option><option value="none">自動配置の対象外</option></select></label>' +
     '<fieldset id="subjectChoices" hidden disabled><legend>担当可能科目</legend>' + basic.map(x=>'<label><input type="checkbox" name="basicSubject" value="'+x+'"> '+x+'</label>').join('') +
