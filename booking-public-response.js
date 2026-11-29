@@ -145,8 +145,8 @@ export function readFlexiblePublication(view,courseId) {
     changes:changes.map(x=>({id:x.id,from:x.from,to:x.to,ack:x.ack})),
     ...(cancellations.length?{cancellations:cancellations.map(x=>({slotId:x.slotId,subject:x.subject}))}:{})};
 }
-export function flexibleCanChange(phase,publication){
-  return phase==='open'&&publication?.state!=='published';
+export function flexibleCanChange(phase,publication,preference){
+  return phase==='open'&&publication?.state!=='published'&&preference?.status==='unanswered'&&preference.revision===0;
 }
 export function flexibleSlotLabel(slot,checked=false){
   if(checked)return '✓ 選択中';

@@ -282,7 +282,7 @@ function home() {
   if (declined)
     return (
       h +
-      `<div class="divider"></div><span class="badge gray">不参加で回答済み</span><h3>今回は講習に参加しない回答を受け付けています。</h3>${phase === 'open' ? `<div class="actions">${btn('join', '参加に変更して希望日時を選ぶ', 'primary')}</div>` : '<p class="muted">締切後の変更は教室へ直接お問い合わせください。</p>'}`
+      `<div class="divider"></div><span class="badge gray">不参加で回答済み</span><h3>今回は講習に参加しない回答を受け付けています。</h3>${preference ? '<div class="notice">回答済みです。変更をご希望の場合は校舎へ直接ご連絡ください。</div>' : phase === 'open' ? `<div class="actions">${btn('join', '参加に変更して希望日時を選ぶ', 'primary')}</div>` : '<p class="muted">締切後の変更は教室へ直接お問い合わせください。</p>'}`
     );
   if (answered) return h + (preference ? flexibleSubmitted() : submitted());
   if (phase === 'closed')
@@ -332,11 +332,11 @@ function flexibleCountValid() {
 }
 function flexibleSubmitted() {
   const p = preference;
-  return `<div class="divider"></div><span class="badge ok">申し込み提出済み</span><div class="statrow"><div class="stat"><strong>${p.candidateSlotIds.length}</strong><small>受講可能候補</small></div><div class="stat"><strong>${p.desiredCount}</strong><small>希望受講コマ</small></div></div><h3>提出した受講可能日時</h3>${lis(p.candidateSlotIds)}<p class="muted">保護者から伝えたいこと：${esc(p.remarks || '（記入なし）')}</p><div class="notice">提出は授業の確定ではありません。教室が正式な日時を調整します。</div>${flexibleCanChange(data.phase,flexiblePublication) ? `<div class="actions">${btn('edit','申し込み内容を変更する')}${btn('declineReview','不参加に変更する')}</div>` : ''}`;
+  return `<div class="divider"></div><span class="badge ok">申し込み提出済み</span><div class="statrow"><div class="stat"><strong>${p.candidateSlotIds.length}</strong><small>受講可能候補</small></div><div class="stat"><strong>${p.desiredCount}</strong><small>希望受講コマ</small></div></div><h3>提出した受講可能日時</h3>${lis(p.candidateSlotIds)}<p class="muted">保護者から伝えたいこと：${esc(p.remarks || '（記入なし）')}</p><div class="notice">提出は授業の確定ではありません。教室が正式な日時を調整します。</div><div class="notice">提出後はオンラインで変更できません。希望日時・コマ数・参加の変更は校舎へ直接ご連絡ください。</div>`;
 }
 function flexiblePublished() {
   const p=preference,b=flexiblePublication;
-  if(p.status==='declined')return '<div class="notice">不参加で回答済みです。</div>';
+  if(p.status==='declined')return '<div class="notice">不参加で回答済みです。変更をご希望の場合は校舎へ直接ご連絡ください。</div>';
   if(p.status==='unanswered')return '<div class="notice">受付は終了しました。受講については教室へお問い合わせください。</div>';
   const {published:count,cancelled,missing}=flexiblePublicationCounts(b);
   let h='<div class="divider"></div><h2>公開済みの授業日程</h2>'+
@@ -348,6 +348,7 @@ function flexiblePublished() {
   if(count)h+='<div class="actions">'+btn('showList','一覧表示',calendarMode==='list'?'primary':'secondary')+btn('showCalendar','カレンダー表示',calendarMode==='calendar'?'primary':'secondary')+'</div>'+
     flexiblePublishedSchedule(calendarMode);
   else h+='<p class="muted">現在、公開された授業はありません。</p>';
+  h+='<div class="notice">授業日程の変更・取消をご希望の場合は校舎へ直接ご連絡ください。</div>';
   if(cancelled)h+='<section class="published-cancellation-notice"><h3>授業取消のお知らせ</h3><p>以下の授業は取り消されました。現在の授業日程には含まれていません。</p><ul class="entrylist">'+
     b.cancellations.map(x=>'<li><strong>'+esc(label(x.slotId))+'</strong><br>教科：'+esc(x.subject)+' <span class="published-cancelled-label">取消済み</span></li>').join('')+'</ul></section>';
   h+='<details><summary>提出した受講可能日時（'+p.candidateSlotIds.length+'候補）</summary>'+lis(p.candidateSlotIds)+'</details>';
@@ -374,7 +375,7 @@ function choose() {
   return `<div class="row"><h2>${editing ? '希望日時を変更' : '希望日時を選択'}</h2><span class="badge">${n}コマ選択中</span></div><p class="muted">希望日時を1コマ以上選んでください。最低コマ数・必須コマ数の指定はありません。</p>${editing ? '<div class="notice">変更を確定するまで、以前に提出した希望枠は保持されます。</div>' : ''}${calendar(true)}<label class="field">保護者から伝えたいこと（任意）<textarea id="remarks" maxlength="1000" placeholder="希望科目や教室への連絡事項など">${esc(remarks)}</textarea></label><div class="actions">${btn('home', '戻る')}${btn('review', editing ? '変更内容を確認' : '提出内容を確認', 'primary', n === 0)}</div>`;
 }
 function review() {
-  if (preference) return `<h2>申し込み内容の最終確認</h2><div class="notice"><strong>生徒：</strong>${esc(name)}<br><strong>講習：</strong>${esc(datedCourseName(data.course.name,data.course.startDate))}<br><strong>受講可能日時：</strong>${selected.size}候補<br><strong>希望受講コマ数：</strong>${esc(desiredCount)}コマ</div><h3>受講可能日時</h3>${lis([...selected].sort())}<p class="muted">保護者から伝えたいこと：${esc(remarks || '（記入なし）')}</p><p class="notice">この時点では授業日時は確定しません。</p><div class="actions">${btn('backToSelect','選択に戻る')}${btn('submit','申し込みを提出する','primary',!flexibleCountValid())}</div>`;
+  if (preference) return `<h2>申し込み内容の最終確認</h2><div class="notice"><strong>生徒：</strong>${esc(name)}<br><strong>講習：</strong>${esc(datedCourseName(data.course.name,data.course.startDate))}<br><strong>受講可能日時：</strong>${selected.size}候補<br><strong>希望受講コマ数：</strong>${esc(desiredCount)}コマ</div><h3>受講可能日時</h3>${lis([...selected].sort())}<p class="muted">保護者から伝えたいこと：${esc(remarks || '（記入なし）')}</p><p class="notice">この時点では授業日時は確定しません。提出後の変更は校舎へ直接ご連絡ください。</p><div class="actions">${btn('backToSelect','選択に戻る')}${btn('submit','申し込みを提出する','primary',!flexibleCountValid())}</div>`;
   const before = mode === 'reviewEdit' ? `<h3>変更前の希望日時</h3>${lis(data.booking.wishes)}` : '';
   return `<h2>${mode === 'reviewEdit' ? '希望変更の最終確認' : '提出内容の最終確認'}</h2><div class="notice"><strong>生徒：</strong>${esc(name)}<br><strong>講習：</strong>${esc(datedCourseName(data.course.name, data.course.startDate))}<br><strong>希望コマ数：</strong>${selected.size}コマ</div>${before}<h3>${mode === 'reviewEdit' ? '変更後' : '希望する日時'}</h3>${lis([...selected].sort())}<h3>保護者から伝えたいこと</h3><p class="muted">${esc(remarks || '（記入なし）')}</p><div class="actions">${btn('backToSelect', '選択に戻る')}${btn('submit', mode === 'reviewEdit' ? '希望変更を確定' : '希望日時を提出する', 'primary')}</div>`;
 }
@@ -423,7 +424,7 @@ function publishedCalendar(entries) {
   return `<div class="slotgrid" style="margin-top:12px">${days.map((d) => `<div class="slotday" style="margin:0"><div class="daytitle">${dateText(d)}</div><div style="padding:8px;font-size:12px">${(byDate.get(d) || []).map((x) => `<div class="badge ok" style="margin:3px">${esc(x)}</div>`).join('') || '<span class="muted">授業なし</span>'}</div></div>`).join('')}</div>`;
 }
 function declineReview() {
-  return `<h2>不参加回答の最終確認</h2><p class="muted">今回は講習に参加しない内容で回答します。よろしいですか？</p><div class="notice">不参加の場合、希望日時の選択は不要です。受付締切前なら後から参加に変更できます。</div><div class="actions">${btn('home', '戻る')}${btn('decline', '不参加で回答する', 'primary')}</div>`;
+  return `<h2>不参加回答の最終確認</h2><p class="muted">今回は講習に参加しない内容で回答します。よろしいですか？</p><div class="notice">不参加の場合、希望日時の選択は不要です。${preference ? '回答後の変更は校舎へ直接ご連絡ください。' : '受付締切前なら後から参加に変更できます。'}</div><div class="actions">${btn('home', '戻る')}${btn('decline', '不参加で回答する', 'primary')}</div>`;
 }
 function render() {
   if (!validQR) {
@@ -496,7 +497,7 @@ function bind() {
         render();
         return;
       }
-      if (preference && !flexibleCanChange(data.phase,flexiblePublication) && ['join','edit','review','submit','declineReview','decline','removeUnavailable','backToSelect'].includes(a)) {mode='home';render();return;}
+      if (preference && !flexibleCanChange(data.phase,flexiblePublication,preference) && ['join','edit','review','submit','declineReview','decline','removeUnavailable','backToSelect'].includes(a)) {mode='home';render();return;}
       if (a === 'join') {
         selected = new Set();
         remarks = '';
@@ -506,6 +507,7 @@ function bind() {
         return;
       }
       if (a === 'edit') {
+        if (preference) {mode='home';render();return;}
         selected = new Set(preference ? preference.candidateSlotIds : data.booking.wishes);
         remarks = (preference || data.booking).remarks ?? '';
         desiredCount = preference ? String(preference.desiredCount) : '';
@@ -552,9 +554,9 @@ function bind() {
       }
       if (a === 'submit') {
         const edit = mode === 'reviewEdit';
-        if (preference && (!flexibleCountValid() || !flexibleCanChange(data.phase,flexiblePublication))) return;
+        if (preference && (!flexibleCountValid() || !flexibleCanChange(data.phase,flexiblePublication,preference))) return;
         const done = await act(
-          preference ? (edit ? 'preferenceChange' : 'preferenceSubmit') : (edit ? 'change' : 'submit'),
+          preference ? 'preferenceSubmit' : (edit ? 'change' : 'submit'),
           preference ? { candidateSlotIds: [...selected].sort(), desiredCount: Number(desiredCount), remarks, expectedRevision: preference.revision } : { slots: [...selected], remarks },
           edit ? '希望を変更しました。' : '希望日時を提出しました。',
         );

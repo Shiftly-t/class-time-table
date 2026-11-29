@@ -147,7 +147,7 @@ async function publicBookingResponseChecks(page, server, fixtureUrl) {
       if (action === 'view') return view;
       if (action === 'preferenceView') return { mode: 'flexible', preference: p };
       if (['preferenceSubmit','preferenceChange','preferenceDecline'].includes(action)) {
-        if (request.expectedRevision !== p.revision || !request.requestId) throw Error('Invalid revision or receipt');
+        if (p.revision !== 0 || action==='preferenceChange' || request.expectedRevision !== p.revision || !request.requestId) throw Error('Invalid revision or receipt');
         const declined = action === 'preferenceDecline';
         p = { status: declined ? 'declined' : 'submitted', revision: p.revision + 1,
           candidateSlotIds: declined ? [] : request.candidateSlotIds,
@@ -177,20 +177,12 @@ async function publicBookingResponseChecks(page, server, fixtureUrl) {
   await page.locator('[data-act="submit"]').click();
   await page.locator('#bookingNoticeClose').click();
   await page.getByText('申し込み提出済み', { exact: true }).waitFor();
-  await page.locator('[data-act="edit"]').click();
-  assert.equal(await page.locator('#desiredCount').inputValue(), '1');
-  await page.locator('#desiredCount').fill('2');
-  await page.locator('[data-act="review"]').click();
-  await page.locator('[data-act="submit"]').click();
-  await page.locator('#bookingNoticeClose').click();
-  await page.getByText('申し込み提出済み', { exact: true }).waitFor();
-  await page.locator('[data-act="declineReview"]').click();
-  await page.locator('[data-act="decline"]').click();
-  await page.locator('#bookingNoticeClose').click();
-  await page.getByText('不参加で回答済み', { exact: true }).waitFor();
+  assert.match(await page.locator('#root').textContent(), /提出後はオンラインで変更できません/);
+  assert.match(await page.locator('#root').textContent(), /校舎へ直接ご連絡ください/);
+  for(const action of ['edit','join','declineReview','submit','decline'])assert.equal(await page.locator('[data-act="'+action+'"]').count(),0);
   assert.deepEqual(await requests(page, fixtureUrl), ['view','preferenceView',
-    'preferenceSubmit','view','preferenceView','preferenceChange','view','preferenceView',
-    'preferenceDecline','view','preferenceView']);
+    'preferenceSubmit','view','preferenceView']);
+
 }
 
 module.exports = { publicBookingResponseChecks };
