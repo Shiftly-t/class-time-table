@@ -3,7 +3,7 @@ import {
   getFunctions,
   httpsCallable,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-functions.js';
-import { readPublicBookingView, readPublicPreference } from './booking-public-response.js';
+import { readPublicBookingView, readPublicPreference, readFlexiblePublication, flexibleCanChange, flexibleSlotLabel } from './booking-public-response.js';
 import { createBookingTransport } from './booking-transport.js';
 import * as config from './config.js';
 import { firebaseTargetForPage } from './firebase-target.js';
@@ -34,6 +34,7 @@ let name = '',
   selected = new Set(),
   remarks = '',
   preference = null,
+  flexiblePublication = null,
   desiredCount = '',
   mode = 'home',
   calendarMode = 'list',
@@ -248,11 +249,13 @@ async function reload() {
   const next = readPublicBookingView(await api('view'));
   if (next.bookingMode != null && !['fixed', 'flexible'].includes(next.bookingMode))
     throw new Error('受付方式を確認できません。教室へお問い合わせください。');
+  const nextPublication=readFlexiblePublication(next,ids.courseId);
   const nextPreference = next.bookingMode === 'flexible'
-    ? readPublicPreference(await api('preferenceView'), ids.courseId)
+    ? nextPublication?.preference || readPublicPreference(await api('preferenceView'), ids.courseId)
     : null;
   data = next;
   preference = nextPreference;
+  flexiblePublication=nextPublication;
   $('title').textContent = `${datedCourseName(data.course.name, data.course.startDate)}｜予約・確認`;
   render();
 }
@@ -265,6 +268,7 @@ function home() {
     answered = b.status === 'submitted',
     declined = b.status === 'declined';
   let h = `<div class="row"><h2>${esc(datedCourseName(data.course.name, data.course.startDate))}</h2><span class="badge ${phase === 'open' ? 'ok' : 'gray'}">${phase === 'open' ? '受付中' : phase === 'before' ? '受付開始前' : '受付終了'}</span></div><p class="muted">${esc(name)} さん｜講習期間 ${esc(dateText(data.course.startDate))}〜${esc(dateText(data.course.endDate))}</p>`;
+  if (preference && flexiblePublication?.state==='published') return h + flexiblePublished();
   if (phase === 'before')
     return (
       h +
@@ -303,7 +307,7 @@ function calendar(choose) {
               full = (s.remaining ?? 0) < 1 && !was,
               disabled = !choose || ((s.disabled || full) && !(preference && checked));
             return choose
-              ? `<button type="button" class="slot ${full ? 'full' : ''}" data-slot="${esc(s.id)}" aria-pressed="${checked}" ${disabled ? 'disabled' : ''}><strong>${esc(s.start)}〜${esc(s.end)}</strong><small>${checked ? '✓ 選択中' : s.disabled ? '休講' : full ? (preference ? '空きなし' : '満席') : preference ? '選択可能' : '残り' + esc(s.remaining ?? 0) + '枠'}</small></button>`
+              ? `<button type="button" class="slot ${full ? 'full' : ''}" data-slot="${esc(s.id)}" aria-pressed="${checked}" ${disabled ? 'disabled' : ''}><strong>${esc(s.start)}〜${esc(s.end)}</strong><small>${preference ? flexibleSlotLabel(s,checked) : checked ? '✓ 選択中' : s.disabled ? '休講' : full ? '満席' : '残り' + esc(s.remaining ?? 0) + '枠'}</small></button>`
               : `<div class="slot ${s.disabled ? 'full' : ''}"><strong>${esc(s.start)}〜${esc(s.end)}</strong>${!s.disabled && data.phase !== 'before' ? `<small>残り${esc(s.remaining)}枠</small>` : ''}</div>`;
           })
           .join('')}</div></div>`,
@@ -324,7 +328,25 @@ function flexibleCountValid() {
 }
 function flexibleSubmitted() {
   const p = preference;
-  return `<div class="divider"></div><span class="badge ok">申し込み提出済み</span><div class="statrow"><div class="stat"><strong>${p.candidateSlotIds.length}</strong><small>受講可能候補</small></div><div class="stat"><strong>${p.desiredCount}</strong><small>希望受講コマ</small></div></div><h3>提出した受講可能日時</h3>${lis(p.candidateSlotIds)}<p class="muted">保護者から伝えたいこと：${esc(p.remarks || '（記入なし）')}</p><div class="notice">提出は授業の確定ではありません。教室が正式な日時を調整します。</div>${data.phase === 'open' ? `<div class="actions">${btn('edit','申し込み内容を変更する')}${btn('declineReview','不参加に変更する')}</div>` : ''}`;
+  return `<div class="divider"></div><span class="badge ok">申し込み提出済み</span><div class="statrow"><div class="stat"><strong>${p.candidateSlotIds.length}</strong><small>受講可能候補</small></div><div class="stat"><strong>${p.desiredCount}</strong><small>希望受講コマ</small></div></div><h3>提出した受講可能日時</h3>${lis(p.candidateSlotIds)}<p class="muted">保護者から伝えたいこと：${esc(p.remarks || '（記入なし）')}</p><div class="notice">提出は授業の確定ではありません。教室が正式な日時を調整します。</div>${flexibleCanChange(data.phase,flexiblePublication) ? `<div class="actions">${btn('edit','申し込み内容を変更する')}${btn('declineReview','不参加に変更する')}</div>` : ''}`;
+}
+function flexiblePublished() {
+  const p=preference,b=flexiblePublication;
+  if(p.status==='declined')return '<div class="notice">不参加で回答済みです。</div>';
+  if(p.status==='unanswered')return '<div class="notice">受付は終了しました。受講については教室へお問い合わせください。</div>';
+  const count=b.published.length,missing=p.desiredCount-count;
+  let h='<div class="divider"></div><h2>公開済みの授業日程</h2>'+
+    '<div class="statrow"><div class="stat"><strong>'+p.desiredCount+'</strong><small>希望受講コマ</small></div>'+
+    '<div class="stat"><strong>'+count+'</strong><small>公開済みコマ</small></div>'+
+    '<div class="stat"><strong>'+missing+'</strong><small>未確定コマ</small></div></div>';
+  if(missing)h+='<div class="notice">ご希望のコマ数に対して、公開されていない授業が'+missing+'コマあります。詳しくは教室へお問い合わせください。</div>';
+  if(count)h+='<div class="actions">'+btn('showList','一覧表示',calendarMode==='list'?'primary':'secondary')+btn('showCalendar','カレンダー表示',calendarMode==='calendar'?'primary':'secondary')+'</div>'+
+    (calendarMode==='list'?'<ul class="entrylist">'+[...b.published].sort((x,y)=>x.slotId.localeCompare(y.slotId,undefined,{numeric:true})).map(x=>'<li><strong>'+esc(label(x.slotId))+'</strong><br>教科：'+esc(x.subject)+'</li>').join('')+'</ul>':publishedCalendar(b.published));
+  else h+='<p class="muted">現在、公開された授業はありません。</p>';
+  h+='<details><summary>提出した受講可能日時（'+p.candidateSlotIds.length+'候補）</summary>'+lis(p.candidateSlotIds)+'</details>';
+  const pending=b.changes.filter(x=>!x.ack);
+  if(pending.length)h+='<h2>授業変更のお知らせ</h2>'+pending.map(x=>'<div class="notice"><strong>変更前：</strong>'+esc(label(x.from))+'<br><strong>変更後：</strong>'+esc(label(x.to))+'<div class="actions">'+btn('ack:'+x.id,'変更内容を確認しました','primary')+'</div></div>').join('');
+  return h;
 }
 function choose() {
   const editing = mode === 'edit';
@@ -455,6 +477,7 @@ function bind() {
         render();
         return;
       }
+      if (preference && !flexibleCanChange(data.phase,flexiblePublication) && ['join','edit','review','submit','declineReview','decline','removeUnavailable','backToSelect'].includes(a)) {mode='home';render();return;}
       if (a === 'join') {
         selected = new Set();
         remarks = '';
@@ -510,7 +533,7 @@ function bind() {
       }
       if (a === 'submit') {
         const edit = mode === 'reviewEdit';
-        if (preference && !flexibleCountValid()) return;
+        if (preference && (!flexibleCountValid() || !flexibleCanChange(data.phase,flexiblePublication))) return;
         const done = await act(
           preference ? (edit ? 'preferenceChange' : 'preferenceSubmit') : (edit ? 'change' : 'submit'),
           preference ? { candidateSlotIds: [...selected].sort(), desiredCount: Number(desiredCount), remarks, expectedRevision: preference.revision } : { slots: [...selected], remarks },

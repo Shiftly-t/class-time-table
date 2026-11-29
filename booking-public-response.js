@@ -103,3 +103,47 @@ export function readPublicPreference(response, courseId) {
   return { status: p.status, revision: p.revision, candidateSlotIds: [...p.candidateSlotIds],
     desiredCount: p.desiredCount, remarks: p.remarks };
 }
+
+// Flexible public view contract: only a trusted server snapshot may declare publication.
+// The existing two-call reception flow is kept until the combined server adapter is wired.
+export function readFlexiblePublication(view,courseId) {
+  if (view?.bookingMode!=='flexible') return null;
+  const invalid=()=>{throw Error('講習の確定情報を確認できません。教室へお問い合わせください。');};
+  const b=view.booking;
+  const combined=Object.hasOwn(view,'flexiblePublication');
+  if(!combined){
+    if((b?.published?.length||0)>0 || (b?.confirmedCount||0)>0 || (b?.wishes?.length||0)>0 || (b?.changes?.length||0)>0) invalid();
+    return null;
+  }
+  const snap=view.flexiblePublication;
+  if(!isRecord(snap)||!['pending','published'].includes(snap.state)||snap.courseId!==courseId||
+     view.course?.id!==courseId||!Array.isArray(view.course.periods))invalid();
+  const preference=readPublicPreference({mode:'flexible',preference:snap.preference},courseId);
+  const published=b?.published, changes=b?.changes;
+  if(!Array.isArray(published)||!Array.isArray(changes)||!isConfirmedCount(b?.confirmedCount))invalid();
+  const validSlot=id=>{
+    if(typeof id!=='string'||!id.startsWith(courseId+'__'))return false;
+    const m=/^(\d{4}-\d{2}-\d{2})__(0|[1-9]|1[01])$/.exec(id.slice(courseId.length+2));
+    if(!m)return false;
+    const time=Date.parse(m[1]+'T00:00:00Z');
+    return Number.isFinite(time)&&new Date(time).toISOString().slice(0,10)===m[1]&&
+      !!view.course.periods[Number(m[2])];
+  };
+  if(published.some(x=>!isRecord(x)||!validSlot(x.slotId)||typeof x.subject!=='string'||!x.subject.trim()||x.subject.length>80)||
+     new Set(published.map(x=>x.slotId)).size!==published.length||
+     changes.some(x=>!isRecord(x)||typeof x.id!=='string'||!x.id||!validSlot(x.from)||!validSlot(x.to)||typeof x.ack!=='boolean')||
+     new Set(changes.map(x=>x.id)).size!==changes.length||
+     b.confirmedCount!==published.length||published.length>preference.desiredCount||
+     (published.length>0&&(b.status!=='submitted'||preference.status!=='submitted'))||
+     (snap.state==='pending'&&(published.length>0||changes.length>0)))invalid();
+  return {state:snap.state,preference,published:published.map(x=>({slotId:x.slotId,subject:x.subject})),
+    changes:changes.map(x=>({id:x.id,from:x.from,to:x.to,ack:x.ack}))};
+}
+export function flexibleCanChange(phase,publication){
+  return phase==='open'&&publication?.state!=='published';
+}
+export function flexibleSlotLabel(slot,checked=false){
+  if(checked)return '✓ 選択中';
+  if(slot?.disabled)return '休講';
+  return Number.isSafeInteger(slot?.remaining)&&slot.remaining>0?'選択可能':'空きなし';
+}
