@@ -101,6 +101,10 @@ const bookingEditorTransport = createBookingTransport({
   getSession: () => state.user?.uid,
 });
 const bookingEditorCall = (fields) => bookingEditorTransport.call(fields);
+const teacherSubjectTransport = createBookingTransport({
+  call: httpsCallable(functions, callableNames.bookingAdmin),
+  getSession: () => state.user?.uid,
+});
 const normalAuthorityCall = httpsCallable(functions, callableNames.normalAuthority);
 const normalAuthority = createNormalAuthorityClient({
   enabled: normalAuthorityApiEnabled,
@@ -1390,14 +1394,14 @@ function nav(page) {
     regularEditor.reset();
   }
   if (teacherWorkPage?.isBusy()) {
-    showMessage('勤務曜日の保存が完了するまで画面を移動できません。');
+    showMessage('講師設定の処理が完了するまで画面を移動できません。');
     return;
   }
   if (
     state.page === 'teacherManagement' &&
     page !== 'teacherManagement' &&
     teacherWorkPage?.hasChanges() &&
-    !confirm('未保存の講師勤務曜日を破棄して移動しますか？')
+    !confirm('未保存の講師設定を破棄して移動しますか？（送信結果未確認の操作は保持されます）')
   )
     return;
   const scrollChanged = workspaceScroll.page !== page;
@@ -6698,6 +6702,7 @@ teacherWorkPage = installTeacherWorkPage({
   todayKey,
   CLASS_PERIODS,
   featureEnabled: teacherWorkFeatureEnabled,
+  subjectTransport: teacherSubjectTransport,
   normalAuthority: normalEditorCommands,
 });
 regularEditor = installNormalEditor({
