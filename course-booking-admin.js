@@ -8,6 +8,7 @@ import {
   httpsCallable,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-functions.js';
 import { createBookingTransport } from './booking-transport.js';
+import { createPlacementWorkspace, mountPlacementWorkspace } from './placement-workspace-ui.js';
 import * as config from './config.js';
 import { firebaseTargetForPage } from './firebase-target.js';
 import { bookingAppCheckSiteKey } from './booking-config.js';
@@ -51,6 +52,10 @@ let authEpoch = 0,
   authorized = false,
   cancelConfirmation = null;
 let printWindow = null;
+let placementController=null, placementCapabilities=null, staffRole=null;
+const placementQa = location.origin==='https://shiftly-t-test.web.app' &&
+  document.documentElement.dataset.shiftlyEnvironment==='qa' && firebaseConfig.projectId==='shiftly-t-test' &&
+  databaseId==='shiftly-qa-v1' && callableNames.bookingAdmin==='qaBookingAdminApi';
 const transport = createBookingTransport({
   call,
   getSession: () => (authorized ? 'staff:' + authEpoch : null),
@@ -69,6 +74,7 @@ function clearPrivateState() {
   busy = false;
   document.getElementById('bookingResultCheck')?.remove();
   authorized = false;
+  staffRole=null; placementController=null; placementCapabilities=null;
   courses = [];
   courseId = '';
   settings = null;
@@ -415,6 +421,7 @@ async function reloadCourse(nextCourseId = courseId, nextStudentId = studentId) 
     editorKey = '';
     draft = [];
   }
+  if(nextCourseId!==courseId){placementController=null;placementCapabilities=null;}
   courseId = nextCourseId;
   course = nextCourse;
   settings = nextSettings.settings;
@@ -423,6 +430,12 @@ async function reloadCourse(nextCourseId = courseId, nextStudentId = studentId) 
   teachers = nextTeacherRows;
   studentId = selectedStudentId;
   detail = nextDetail;
+  if(placementQa && settings?.bookingMode==='flexible') {
+    try {
+      const caps=await api('capabilities',{courseId:nextCourseId});
+      if(epoch===authEpoch && authorized && courseId===nextCourseId) placementCapabilities=caps;
+    } catch { if(epoch===authEpoch && courseId===nextCourseId) placementCapabilities=null; }
+  } else {placementCapabilities=null;placementController=null;}
 }
 async function load() {
   const epoch = authEpoch;
@@ -635,6 +648,15 @@ function render() {
         : '') +
     '</div>';
   wire();
+  if (placementQa && settings?.bookingMode==='flexible' && placementCapabilities?.placementApiEnabled===true && tab==='dashboard') {
+    if (!placementController) {
+      const c=courseId, epoch=authEpoch;
+      placementController=createPlacementWorkspace({api,courseId:c,isCurrent:()=>authorized && epoch===authEpoch && courseId===c});
+    }
+    const panel=mountPlacementWorkspace($('app'),{access:{isQa:placementQa,capabilities:placementCapabilities,role:staffRole},
+      controller:placementController,guarded,roster,teachers,slots:demand,blocked:busy||transport.hasPending()});
+    if(panel) $('app').append(panel);
+  }
 }
 let editorMode = '',
   editorKey = '';
@@ -1254,6 +1276,7 @@ onAuthStateChanged(auth, async (user) => {
       $('app').innerHTML = '<h2>管理者のみ利用できます</h2><p class="muted">アクセス権限がありません。</p>';
       return;
     }
+    staffRole=sn.data().role;
     authorized = true;
     await load();
   } catch (e) {
