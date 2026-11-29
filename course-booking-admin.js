@@ -43,7 +43,7 @@ let courses = [],
   studentId = '',
   search = '',
   filter = 'all',
-  tab = 'students',
+  tab = 'dashboard',
   busy = false,
   draft = [],
   printItems = [];
@@ -80,7 +80,7 @@ function clearPrivateState() {
   studentId = '';
   search = '';
   filter = 'all';
-  tab = 'students';
+  tab = 'dashboard';
   draft = [];
   printItems = [];
   editorMode = '';
@@ -457,13 +457,40 @@ function setup() {
  </section>`;
 }
 function controls() {
-  return `<section class="panel"><div class="row"><div><h2>管理する講習</h2><p class="muted">必要な講習を選択してください。</p></div><span class="badge ${settings?.enabled ? 'ok' : 'gray'}">${settings?.enabled ? '予約枠同期済み' : '準備中'}</span></div><label class="field">講習を選択<select id="courseSelect">${courses.map((c) => `<option value="${esc(c.id)}" ${c.id === courseId ? 'selected' : ''}>${esc(datedCourseName(c.name, c.startDate))}　${esc(c.startDate)}〜${esc(c.endDate)}</option>`).join('')}</select></label><div class="actions">${b('tab:students', '生徒別希望一覧', tab === 'students' ? 'primary' : 'secondary')}${b('tab:dates', '日時別希望一覧', tab === 'dates' ? 'primary' : 'secondary')}${b('tab:capacity', '定員・空き枠', tab === 'capacity' ? 'primary' : 'secondary')}${b('tab:teachers', '講師の担当上限', tab === 'teachers' ? 'primary' : 'secondary')}${b('tab:settings', '講習設定', tab === 'settings' ? 'primary' : 'secondary')}</div></section>`;
+  return `<section class="panel"><div class="row"><div><h2>管理する講習</h2><p class="muted">必要な講習を選択してください。</p></div><span class="badge ${settings?.enabled ? 'ok' : 'gray'}">${settings?.enabled ? '予約枠同期済み' : '準備中'}</span></div><label class="field">講習を選択<select id="courseSelect">${courses.map((c) => `<option value="${esc(c.id)}" ${c.id === courseId ? 'selected' : ''}>${esc(datedCourseName(c.name, c.startDate))}　${esc(c.startDate)}〜${esc(c.endDate)}</option>`).join('')}</select></label><nav aria-label="講習予約メニュー">
+<div class="actions">${bookingTab('dashboard', 'ダッシュボード')}${bookingTab('qr', 'QR管理')}${bookingTab('settings', '受付管理')}${bookingTab('students', '生徒別希望一覧')}${bookingTab('dates', '日時別希望一覧')}${bookingTab('capacity', '定員・空き枠')}${bookingTab('teachers', '講師の担当上限')}</div>
+<details style="margin-top:14px"><summary>今後追加する機能（準備中）</summary><p class="muted">自動配置・配置エディター・一括確定／公開・最適化設定は後続工程で追加します。現在の個別確定・公開は生徒別希望一覧から利用できます。</p></details></nav></section>`;
+}
+function bookingTab(key, label) {
+  return b("tab:" + key, label, tab === key ? "primary" : "secondary", tab === key ? 'aria-current="page"' : "");
+}
+function dashboard() {
+  const counts = new Map();
+  for (const row of roster) {
+    const key = status(row);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const labels = ["未回答", "不参加", "提出済み", "一部確定", "確定済み"];
+  const submitted = labels.slice(2).reduce((sum, key) => sum + (counts.get(key) || 0), 0);
+  return '<section class="panel"><h2>講習予約ダッシュボード</h2>' +
+    '<p class="muted">対象生徒 '+ roster.length + '名 ／ 希望提出済み ' + submitted + '名</p>' +
+    '<div class="grid2">' + labels.map((key) => '<div class="noticebox" style="margin:0"><strong>' + key +
+      '</strong><p style="margin:6px 0 0">' + (counts.get(key) || 0) + '名</p></div>').join("") + '</div>' +
+    '<p class="hint">予約枠の同期状況は上部に表示します。新しい自動調整方式は未実装です。</p></section>';
+}
+function qrStudentDetail() {
+  const student = detail?.student;
+  if (!student) return "";
+  return '<section class="panel" id="studentDetail"><div class="row"><h2>' + esc(student.name) +
+    ' さんのQR管理</h2>' + b("closeDetail", "詳細を閉じる") + '</div><div class="actions">' +
+    b("getQr", "現在のQRを印刷") + b("issue", "初回QR発行") + b("reissue", "QRを再発行", "danger") +
+    '</div></section>';
 }
 function listStudents() {
   const rows = roster.filter(
     (r) => (filter === 'all' || status(r) === filter) && (!search || r.name.includes(search)),
   );
-  return `<section class="panel"><div class="row"><div><h2>生徒別の提出状況</h2><p class="muted">未回答と不参加は分けて表示。数字は「確定 / 希望」コマ数。</p></div>${b('printAll', '全生徒のQRを一括印刷', 'secondary')}</div><div class="toolbar"><label class="field">氏名検索<input id="search" type="search" placeholder="生徒名で検索" value="${esc(search)}"></label><label class="field">状況で絞り込み<select id="filter">${['all', '未回答', '提出済み', '一部確定', '確定済み', '不参加'].map((x) => `<option value="${x}" ${filter === x ? 'selected' : ''}>${x === 'all' ? 'すべて' : x}</option>`).join('')}</select></label></div><div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>生徒</th><th>状況</th><th>希望</th><th>確定</th><th>詳細</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${badge(status(r))}</td><td>${r.status === 'declined' ? '—' : r.wishes}</td><td>${r.status === 'declined' ? '—' : r.confirmed}</td><td>${b('student:' + r.id, '希望日時を見る', 'secondary')}</td></tr>`).join('') || '<tr><td colspan="5">対象の生徒はいません。</td></tr>'}</tbody></table></div></section>${detail ? studentDetail() : ''}`;
+  return `<section class="panel"><div class="row"><div><h2>${tab === 'qr' ? '生徒別QR管理' : '生徒別の提出状況'}</h2><p class="muted">${tab === 'qr' ? '対象生徒を選択してQR発行・再発行・印刷を行います。' : '未回答と不参加は分けて表示。数字は「確定 / 希望」コマ数。'}</p></div>${b('printAll', '全生徒のQRを一括印刷', 'secondary')}</div><div class="toolbar"><label class="field">氏名検索<input id="search" type="search" placeholder="生徒名で検索" value="${esc(search)}"></label><label class="field">状況で絞り込み<select id="filter">${['all', '未回答', '提出済み', '一部確定', '確定済み', '不参加'].map((x) => `<option value="${x}" ${filter === x ? 'selected' : ''}>${x === 'all' ? 'すべて' : x}</option>`).join('')}</select></label></div><div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>生徒</th><th>状況</th><th>希望</th><th>確定</th><th>詳細</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${badge(status(r))}</td><td>${r.status === 'declined' ? '—' : r.wishes}</td><td>${r.status === 'declined' ? '—' : r.confirmed}</td><td>${b('student:' + r.id, tab === 'qr' ? 'QR管理を開く' : '希望日時を見る', 'secondary')}</td></tr>`).join('') || '<tr><td colspan="5">対象の生徒はいません。</td></tr>'}</tbody></table></div></section>${detail ? (tab === 'qr' ? qrStudentDetail() : studentDetail()) : ''}`;
 }
 function listDates() {
   return `<section class="panel"><h2>日時ごとの希望状況</h2><p class="muted">各コマに希望している生徒名と確定状況を表示します。</p>${datesSummary()}</section>`;
@@ -587,8 +614,10 @@ function render() {
   $('app').outerHTML =
     '<div id="app">' +
     controls() +
-    (tab === 'students'
-      ? listStudents()
+    (tab === 'dashboard'
+      ? dashboard() + listStudents()
+      : tab === 'students' || tab === 'qr'
+        ? listStudents()
       : tab === 'dates'
         ? listDates()
         : tab === 'capacity'
@@ -596,9 +625,9 @@ function render() {
           : tab === 'teachers'
             ? teacherLimits()
             : setup()) +
-    (tab === 'students' && studentId && ['published', 'unpublished'].includes(editorMode)
+    ((tab === 'students' || tab === 'dashboard') && studentId && ['published', 'unpublished'].includes(editorMode)
       ? editPublished(editorKey)
-      : tab === 'students' && studentId && editorMode === 'admin'
+      : (tab === 'students' || tab === 'dashboard') && studentId && editorMode === 'admin'
         ? adminEdit()
         : '') +
     '</div>';
