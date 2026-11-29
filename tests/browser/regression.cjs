@@ -244,7 +244,7 @@ for (const browserName of browsers) {
           await logIn(page,'admin');
           await page.locator('#navTeacherManagement').click();
           const panel=page.locator('#teacherManagementPage #teacherSubjectPanel');
-          await panel.getByRole('heading',{name:'講習の担当可能科目'}).waitFor();
+          await panel.getByRole('heading',{name:'各講師の担当可能科目'}).waitFor();
           await panel.locator('#subjectTeacherSelect').selectOption('teacher');
           await panel.locator('#subjectLoad').click();
           await panel.getByText(/設定APIはまだ有効になっていません/).waitFor();
