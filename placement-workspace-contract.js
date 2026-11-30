@@ -81,6 +81,7 @@ export function placementMutationResult(d,q) {
       !nat(q.expectedDraftRevision)) return false;
   if (a==='placementCompareCandidate') {
     return q.expectedDraftRevision===0 && d.status==='OFFLINE_COMPARISON_STAGED' &&
+      d.replacedComparisonId===q.replaceComparisonId && (!Object.hasOwn(q,'replaceComparisonId')||hex(q.replaceComparisonId)) &&
       hex(d.comparisonId) && Array.isArray(d.plans) && d.plans.length>0 && d.plans.length<=5 &&
       d.plans.every(p=>hex(p?.planId)) && new Set(d.plans.map(p=>p.planId)).size===d.plans.length;
   }

@@ -40,12 +40,29 @@ const definite = new Set([
   'resource-exhausted',
 ]);
 const blocked = (message) => Object.assign(Error(message), { code: 'booking/result-unconfirmed' });
+export function receptionConfigureFields({ openingAt, closingAt, bookingMode, dynamicDemandControl }, settings, configuration) {
+  const dates = { openingAt, closingAt };
+  if (configuration?.editable !== true || bookingMode == null) return dates;
+  const dynamic = bookingMode === 'flexible' && dynamicDemandControl === true;
+  if (bookingMode === (settings?.bookingMode ?? 'fixed') && dynamic === (settings?.dynamicDemandControl ?? false))
+    return dates;
+  return { ...dates, bookingMode, dynamicDemandControl: dynamic, expectedSourceRevision: configuration.revision };
+}
 // A resolved callable alone does not prove that its expected mutation completed.
 // Keep both the deployed booking contract and the migrated seasonal contract.
 const confirmedMutation = (response, request) => {
   const d = response?.data;
   const placement = placementMutationResult(d,request);
   if (placement !== undefined) return placement;
+  if (request.action === 'configure' && Object.hasOwn(request, 'expectedSourceRevision')) {
+    const saved = d?.receptionConfiguration;
+    if (![request.openingAt, request.closingAt].every(value => Number.isFinite(Date.parse(value)))) return false;
+    return d?.ok === true && saved?.courseId === request.courseId &&
+      saved.revision === request.expectedSourceRevision + 1 && saved.bookingMode === request.bookingMode &&
+      saved.dynamicDemandControl === request.dynamicDemandControl &&
+      saved.openingAt === new Date(request.openingAt).toISOString() &&
+      saved.closingAt === new Date(request.closingAt).toISOString();
+  }
   if (request.action === 'teacherSubjectSave') {
     const canonical = (setting) => {
       if (!setting || !['all','custom','none'].includes(setting.mode) ||

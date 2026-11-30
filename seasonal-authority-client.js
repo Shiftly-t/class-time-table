@@ -17,6 +17,29 @@ const readActions = new Set([
   'verifyIntegrity',
   'planWithdrawal',
 ]);
+const isRevision = (value) => Number.isSafeInteger(value) && value >= 0;
+const validPlacementReset = (reset) =>
+  Boolean(
+    reset &&
+      /^[a-f0-9]{64}$/.test(reset.confirmation) &&
+      Array.isArray(reset.records) &&
+      reset.records.length > 0 &&
+      reset.records.length <= 40 &&
+      reset.records.every(
+        (record) =>
+          /^[\w-]{1,150}$/.test(record?.courseId) &&
+          isRevision(record.sourceRevision) &&
+          isRevision(record.rows) &&
+          (record.kind === 'draft'
+            ? isRevision(record.draftRevision) && isRevision(record.locked) && isRevision(record.warnings)
+            : record.kind === 'comparison' && isRevision(record.plans)),
+      ),
+  );
+export const canConfirmPlacementReset = (plan) =>
+  plan?.canApply === false &&
+  plan.blockers?.length === 1 &&
+  plan.blockers[0] === 'flexible-placement-lifecycle-reconciliation-required' &&
+  validPlacementReset(plan.placementReset);
 const blocked = (message, operation) =>
   Object.assign(Error(message), { code: 'seasonal-authority/blocked', userMessage: message, operation });
 const operationLabels = {
@@ -75,9 +98,13 @@ export function createSeasonalAuthorityClient({ enabled = false, call, getSessio
         (data.studentId !== fields.studentId ||
           data.enrollmentStatus !== 'withdrawn' ||
           data.historyPreserved !== true ||
-          data.qrRevoked !== true)
+          data.qrRevoked !== true ||
+          data.placementReset !== fields.confirmPlacementReset)
       )
         throw blocked('退塾の保存結果が不明です。再送せず送信結果を確認してください。');
+      if (fields.action === 'revokeStudentQr' &&
+          (data.studentId !== fields.studentId || data.qrRevoked !== true || !isRevision(data.revoked)))
+        throw blocked('QR失効の結果が不明です。再送せず送信結果を確認してください。');
       if (
         !readActions.has(fields.action) &&
         (!Number.isSafeInteger(data.version) ||
@@ -369,16 +396,17 @@ export function createSeasonalAuthorityClient({ enabled = false, call, getSessio
         !Number.isSafeInteger(p.revision) ||
         p.revision < 0 ||
         p.preservesHistory !== true ||
-        p.revokesQr !== true
+        p.revokesQr !== true ||
+        (p.placementReset != null && !validPlacementReset(p.placementReset))
       )
         throw blocked('履歴保持とQR失効を確認できないため、退塾を停止しました。');
       return p;
     },
-    async withdrawStudent({ studentId, plan }) {
+    async withdrawStudent({ studentId, plan, confirmPlacementReset = false }) {
       const who = identity();
       await requireOperation('withdrawStudent', who);
       if (
-        plan?.canApply !== true ||
+        !(plan?.canApply === true || (confirmPlacementReset && canConfirmPlacementReset(plan))) ||
         !plan.expectedStudent ||
         !Number.isSafeInteger(plan.revision) ||
         plan.revision < 0 ||
@@ -388,9 +416,21 @@ export function createSeasonalAuthorityClient({ enabled = false, call, getSessio
         throw blocked('この退塾操作は未対応です。');
       return request(
         'withdrawStudent',
-        { studentId, expectedStudent: plan.expectedStudent, expectedRevision: plan.revision },
+        {
+          studentId,
+          expectedStudent: plan.expectedStudent,
+          expectedRevision: plan.revision,
+          ...(confirmPlacementReset && canConfirmPlacementReset(plan)
+            ? { confirmPlacementReset: plan.placementReset.confirmation }
+            : {}),
+        },
         who,
       );
+    },
+    async revokeStudentQr(studentId) {
+      const who = identity();
+      await requireOperation('revokeStudentQr', who);
+      return request('revokeStudentQr', { studentId }, who);
     },
     async planStudentDelete(studentId) {
       const who = identity();

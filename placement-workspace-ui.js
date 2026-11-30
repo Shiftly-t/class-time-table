@@ -167,9 +167,10 @@ export function createPlacementWorkspace({api,courseId,isCurrent,canPublish=()=>
       return mutate('placementRebindCandidate',{expectedSourceRevision:s.sourceRevision,expectedDraftRevision:s.draft.revision,
         expectedStoredSourceRevision:s.draft.sourceRevision,confirmUnchangedSnapshot:true});
     },
-    async compare(){
-      const s=view?.state; ensure(s && s.draft===null);
-      return mutate('placementCompareCandidate',{expectedSourceRevision:s.sourceRevision,expectedDraftRevision:0});
+    async compare(replaceComparisonId){
+      const s=view?.state; ensure(s && s.draft===null && replaceComparisonId===s.comparison?.comparisonId);
+      return mutate('placementCompareCandidate',{expectedSourceRevision:s.sourceRevision,expectedDraftRevision:0,
+        ...(replaceComparisonId?{replaceComparisonId}:{})});
     },
     async select(planId){
       const s=view?.state; ensure(s && !s.draft && s.comparison?.revisionMatches &&
@@ -306,7 +307,10 @@ export function mountPlacementWorkspace(root,{access,controller,guarded,course,r
     review.append(publish);panel.append(review);
     return panel;
   }
-  actions(s.comparison?'配置案を再作成する':'自動配置案を作成する',()=>controller.compare());
+  actions(s.comparison?'配置案を再作成する':'自動配置案を作成する',()=>{
+    if(s.comparison&&!doc.defaultView.confirm('講習 '+s.courseId+' の比較案と配置行をすべて置き換えます。共通リビジョン '+s.sourceRevision+'、比較案の入力リビジョン '+s.comparison.sourceRevision+'。続けますか？'))return;
+    return controller.compare(s.comparison?.comparisonId);
+  });
   if(s.comparison && !s.comparison.revisionMatches){add('p','以前の比較案は古くなっています。再作成してください。','muted');return panel;}
   if(d?.plans){
     add('h3','配置案の比較');

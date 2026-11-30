@@ -7,7 +7,7 @@ import {
   getFunctions,
   httpsCallable,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-functions.js';
-import { createBookingTransport } from './booking-transport.js';
+import { createBookingTransport, receptionConfigureFields } from './booking-transport.js';
 import { createPlacementWorkspace, mountPlacementWorkspace } from './placement-workspace-ui.js';
 import { placementPublicationAvailable } from './placement-workspace-contract.js';
 import { createCampusController,mountCampusPreference } from './campus-preference-ui.js';
@@ -38,6 +38,7 @@ const $ = (s) => document.getElementById(s),
 let courses = [],
   courseId = '',
   settings = null,
+  receptionConfiguration = null,
   course = null,
   roster = [],
   demand = [],
@@ -83,6 +84,7 @@ function clearPrivateState() {
   courses = [];
   courseId = '';
   settings = null;
+  receptionConfiguration = null;
   course = null;
   roster = [];
   demand = [];
@@ -321,6 +323,10 @@ function validReadResponse(action, data, fields) {
         isRecord(data?.course) &&
         Array.isArray(data.course.periods) &&
         Object.hasOwn(data, 'settings') &&
+        (data.receptionConfiguration == null || (
+          Number.isSafeInteger(data.receptionConfiguration.revision) && data.receptionConfiguration.revision >= 0 &&
+          typeof data.receptionConfiguration.editable === 'boolean'
+        )) &&
         (data.course.id == null || data.course.id === fields.courseId)
       );
     case 'roster':
@@ -431,6 +437,7 @@ async function reloadCourse(nextCourseId = courseId, nextStudentId = studentId) 
   courseId = nextCourseId;
   course = nextCourse;
   settings = nextSettings.settings;
+  receptionConfiguration = nextSettings.receptionConfiguration ?? null;
   roster = nextRows;
   demand = nextSlots;
   teachers = nextTeacherRows;
@@ -457,8 +464,23 @@ function setup() {
   const starts = settings?.openingAt || '',
     ends = settings?.closingAt || '';
   const legacyExcluded = settings?.excludedDates?.length || 0;
+  const mode = settings?.bookingMode === undefined ? 'fixed' : settings.bookingMode;
+  const dynamic = settings?.dynamicDemandControl === undefined ? false : settings.dynamicDemandControl;
+  const validReception = ['fixed', 'flexible'].includes(mode) && typeof dynamic === 'boolean';
+  const editable = validReception && placementQa && ['owner', 'admin'].includes(staffRole) &&
+    receptionConfiguration?.editable === true;
+  const modeLabel = mode === 'flexible' ? '希望日時方式' : '固定方式';
+  const receptionFields = editable ? `<div class="grid2">
+    <label class="field">受付方式<select name="bookingMode">
+      <option value="fixed" ${mode === 'fixed' ? 'selected' : ''}>固定方式</option>
+      <option value="flexible" ${mode === 'flexible' ? 'selected' : ''}>希望日時方式</option>
+    </select></label>
+    <label class="field"><span><input type="checkbox" name="dynamicDemandControl" ${dynamic ? 'checked' : ''} ${mode === 'fixed' ? 'disabled' : ''}> 動的受付制御を使う</span></label>
+  </div>` : validReception
+    ? `<p>受付方式　${modeLabel}${mode === 'flexible' ? ` ／ 動的受付制御 ${dynamic ? 'あり' : 'なし'}` : ''}</p>`
+    : '<p>保存済みの受付方式を確認してください。</p>';
   return `<section class="panel"><h2>予約受付の設定</h2>
-  <p class="muted">講習期間・コマは「講習期間管理」、休校日は「休校日管理」、受入人数は講師の勤務希望・担当上限から自動取得します。ここで指定するのは受付期間のみです。</p>
+  <p class="muted">講習期間・コマは「講習期間管理」、休校日は「休校日管理」、受入人数は講師の勤務希望・担当上限から自動取得します。</p>
   <div class="noticebox"><strong>${esc(datedCourseName(course.name, course.startDate))}　${esc(course.startDate)}〜${esc(course.endDate)}</strong><br>
    <span class="muted">${course.periods
      .map((p, i) => `${i + 1}限 ${p.start}〜${p.end}`)
@@ -467,12 +489,12 @@ function setup() {
   <form id="setupForm"><div class="grid2 booking-setup-dates">
    <label class="field">受付開始（日本時間）<input name="openingAt" type="datetime-local" required value="${esc(fmtTime(starts))}"></label>
    <label class="field">受付締切（日本時間）<input name="closingAt" type="datetime-local" required value="${esc(fmtTime(ends))}"></label>
-  </div><div class="noticebox" style="margin-top:14px">
+  </div>${receptionFields}<div class="noticebox" style="margin-top:14px">
    <strong>予約枠は自動計算</strong><p class="muted" style="margin:7px 0 0">そのコマに勤務可能な講師の担当上限の合計で決まります。講師1人あたり最大2人です。個別定員の変更はできません。出勤可能な講師が0人なら予約枠も0です。</p>
    <p class="muted" style="margin:7px 0 0">休校日管理に登録した日、日曜・祝日はQRの希望日時から自動除外されます（特別開校日・模試は優先）。</p>
   </div>
   ${legacyExcluded ? `<p class="hint">※以前の設定で手動除外した日が${legacyExcluded}日あります。安全のため既存の除外設定を維持しています。</p>` : ''}
-  <div class="actions"><button type="submit" class="primary">受付期間を保存して予約枠を同期する</button></div></form>
+  <div class="actions"><button type="submit" class="primary">受付設定を保存して予約枠を同期する</button></div></form>
   <p class="hint">受付開始後は締切の延長のみ可能です。休校日が後から追加された場合も、新規予約は自動停止します。既存の希望・確定授業は削除されません。</p>
  </section>`;
 }
@@ -1076,15 +1098,22 @@ function wire() {
       $('search')?.setSelectionRange(search.length, search.length);
     });
   const setup = $('setupForm');
-  if (setup)
+  if (setup) {
+    const mode = setup.elements.namedItem('bookingMode');
+    const dynamic = setup.elements.namedItem('dynamicDemandControl');
+    mode?.addEventListener('change', () => { dynamic.disabled = mode.value !== 'flexible'; });
     setup.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!canInteract() || !setup.isConnected) return;
-      const form = new FormData(setup),
-        openingAt = isoJst(form.get('openingAt')),
-        closingAt = isoJst(form.get('closingAt'));
+      const form = new FormData(setup);
+      const fields = receptionConfigureFields({
+        openingAt: isoJst(form.get('openingAt')),
+        closingAt: isoJst(form.get('closingAt')),
+        bookingMode: form.get('bookingMode'),
+        dynamicDemandControl: form.has('dynamicDemandControl'),
+      }, settings, receptionConfiguration);
       const result = await guarded('予約受付設定と枠同期', async () => {
-        await api('configure', { openingAt, closingAt });
+        await api('configure', fields);
         const synced = await api('syncSlots');
         await reloadCourse();
         return synced;
@@ -1095,6 +1124,7 @@ function wire() {
           true,
         );
     });
+  }
   const edit = $('adminEditForm');
   if (edit)
     edit.addEventListener('submit', async (e) => {
