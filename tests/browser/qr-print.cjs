@@ -57,7 +57,7 @@ async function seedQrPrint(page, server, svg = validArt) {
     },
     { url: fixtureUrl, art: svg },
   );
-  await page.getByRole('heading', { name: '生徒別の提出状況' }).waitFor();
+  await page.locator('.booking-kpis').waitFor();
 }
 
 async function openPreview(page) {
@@ -84,8 +84,11 @@ async function qrPrint(browser, server) {
   try {
     await seedQrPrint(page, server);
     const menu = page.getByRole('navigation', { name: '講習予約メニュー' });
-    await page.getByRole('heading', { name: '講習予約ダッシュボード' }).waitFor();
-    assert.match(await page.locator('#app').textContent(), /対象生徒 2名 ／ 希望提出済み 0名/);
+    await page.locator('.booking-kpis').waitFor();
+    const kpis = page.locator('.booking-kpis .booking-kpi');
+    assert.match(await kpis.filter({ hasText: '申込人数' }).textContent(), /0名.*対象 2名/);
+    assert.match(await kpis.filter({ hasText: '未回答' }).textContent(), /2名/);
+    assert.equal(await page.locator('[data-act="tab:placement"]').count(), 0, 'fixed-mode course has no placement tab');
     assert.equal(await menu.locator('[data-act="tab:dashboard"]').getAttribute('aria-current'), 'page');
     for (const viewport of [{ width: 390, height: 844 }, { width: 820, height: 1180 }, { width: 1200, height: 900 }]) {
       await page.setViewportSize(viewport);
@@ -96,7 +99,7 @@ async function qrPrint(browser, server) {
         ['capacity', '日時別の定員・残り枠'],
         ['teachers', '講師の勤務希望と担当上限'],
         ['students', '生徒別の提出状況'],
-        ['dashboard', '講習予約ダッシュボード'],
+        ['dashboard', '進行状況'],
       ]) {
         await menu.locator('[data-act="tab:' + tab + '"]').click();
         await page.getByRole('heading', { name: heading, exact: true }).waitFor();
@@ -124,7 +127,8 @@ async function qrPrint(browser, server) {
     assert.equal(await page.locator('.printitem .studentname').textContent(), '試験生徒 <A> さん');
     await page.locator('#printDiscard').click();
     await page.locator('#search').fill('');
-    await menu.locator('[data-act="tab:dashboard"]').click();
+    await menu.locator('[data-act="tab:qr"]').click();
+    await page.getByRole('heading', { name: '生徒別QR管理' }).waitFor();
     await page.locator('[data-act="printAll"]').click();
     await page.locator('#printReady').waitFor();
     const preparedArt = page.locator('#printRoot svg');
