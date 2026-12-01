@@ -203,3 +203,15 @@
 .placement-review-approvals input {width:20px;min-height:20px;flex:none;}
 .placement-review-confirmed {padding:12px;border-radius:8px;background:#eef7f1;color:#296743;}
 .placement-publication-review li {overflow-wrap:anywhere;line-height:1.65;}
+
+/* UI-3: keep the timetable scroll container and existing drag/tap behavior. */
+.placement-preview .placement-preview-toolbar { gap: 10px; padding: 10px; border: 1px solid #dce4f0; border-radius: 12px; background: #f8faff; }
+.placement-preview .placement-preview-pager, .placement-preview .placement-preview-modes { min-width: 0; max-width: 100%; }
+.placement-preview .placement-preview-pager input { box-sizing: border-box; max-width: 100%; font-size: 16px; }
+.placement-preview .placement-preview-toolbar button { min-height: 44px; }
+.placement-preview .editor-grid-wrap { max-width: 100%; }
+.placement-preview .editor-lesson strong, .placement-preview .editor-lesson small { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .placement-preview .placement-preview-toolbar { align-items: flex-start; }
+  .placement-preview .placement-preview-pager, .placement-preview .placement-preview-modes { width: 100%; }
+}

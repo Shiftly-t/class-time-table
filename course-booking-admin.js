@@ -470,12 +470,12 @@ function setup() {
   const editable = validReception && placementQa && ['owner', 'admin'].includes(staffRole) &&
     receptionConfiguration?.editable === true;
   const modeLabel = mode === 'flexible' ? '希望日時方式' : '固定方式';
-  const receptionFields = editable ? `<div class="grid2">
+  const receptionFields = editable ? `<div class="grid2 reception-options">
     <label class="field">受付方式<select name="bookingMode">
       <option value="fixed" ${mode === 'fixed' ? 'selected' : ''}>固定方式</option>
       <option value="flexible" ${mode === 'flexible' ? 'selected' : ''}>希望日時方式</option>
     </select></label>
-    <label class="field"><span><input type="checkbox" name="dynamicDemandControl" ${dynamic ? 'checked' : ''} ${mode === 'fixed' ? 'disabled' : ''}> 動的受付制御を使う</span></label>
+    <label class="field reception-toggle"><span><input type="checkbox" name="dynamicDemandControl" ${dynamic ? 'checked' : ''} ${mode === 'fixed' ? 'disabled' : ''}> 動的受付制御を使う</span></label>
   </div>` : validReception
     ? `<p>受付方式　${modeLabel}${mode === 'flexible' ? ` ／ 動的受付制御 ${dynamic ? 'あり' : 'なし'}` : ''}</p>`
     : '<p>保存済みの受付方式を確認してください。</p>';
@@ -501,7 +501,7 @@ function setup() {
 function controls() {
   return `<section class="panel"><div class="row"><div><h2>管理する講習</h2><p class="muted">必要な講習を選択してください。</p></div><span class="badge ${settings?.enabled ? 'ok' : 'gray'}">${settings?.enabled ? '予約枠同期済み' : '準備中'}</span></div><label class="field">講習を選択<select id="courseSelect">${courses.map((c) => `<option value="${esc(c.id)}" ${c.id === courseId ? 'selected' : ''}>${esc(datedCourseName(c.name, c.startDate))}　${esc(c.startDate)}〜${esc(c.endDate)}</option>`).join('')}</select></label><nav aria-label="講習予約メニュー">
 <div class="actions">${bookingTab('dashboard', 'ダッシュボード')}${bookingTab('qr', 'QR管理')}${bookingTab('settings', '受付管理')}${bookingTab('students', '生徒別希望一覧')}${bookingTab('dates', '日時別希望一覧')}${bookingTab('capacity', '定員・空き枠')}${bookingTab('teachers', '講師の担当上限')}</div>
-<details style="margin-top:14px"><summary>今後追加する機能（準備中）</summary><p class="muted">自動配置・配置エディター・一括確定／公開・最適化設定は後続工程で追加します。現在の個別確定・公開は生徒別希望一覧から利用できます。</p></details></nav></section>`;
+<details style="margin-top:14px"><summary>講習予約機能の使い方</summary><p class="muted">自動配置・配置エディター・一括確定／公開は、希望日時方式の講習で有効な機能のみ表示されます。固定方式の個別確定・公開は生徒別希望一覧から利用できます。</p></details></nav></section>`;
 }
 function bookingTab(key, label) {
   return b("tab:" + key, label, tab === key ? "primary" : "secondary", tab === key ? 'aria-current="page"' : "");

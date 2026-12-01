@@ -766,3 +766,41 @@ td button {
 .campus-preference .actions select{min-width:0;max-width:100%;}
 
 .flexible-resubmission-notice{border:1px solid #c4ded1;border-radius:12px;padding:16px;margin:14px 0;background:#f0f8f4;color:#23573e;overflow-wrap:anywhere;}.flexible-resubmission-notice h3{margin:0 0 8px;}.campus-grant{margin:14px 0;min-width:0;}.campus-grant input{max-width:100%;min-width:0;}
+
+/* UI-2/4/5: scoped layout only; preserve states, validation and submit handlers. */
+#setupForm, #setupForm .booking-setup-dates, #setupForm .field,
+#placementWorkspace, .campus-preference, .placement-publication-review { min-width: 0; }
+#setupForm .field input:not([type="checkbox"]), #setupForm .field select,
+#setupForm .field textarea { box-sizing: border-box; min-width: 0; max-width: 100%; }
+#setupForm .booking-setup-dates input[type="datetime-local"] { display: block; width: 100%; font-size: 16px; }
+#setupForm .reception-options { align-items: end; gap: 12px; }
+#setupForm .reception-options .field { margin: 8px 0; }
+#setupForm .reception-toggle > span { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 9px 12px; border: 1px solid #dce4f0; border-radius: 10px; box-sizing: border-box; }
+#setupForm .reception-toggle input[type="checkbox"],
+#placementWorkspace input[type="checkbox"], .campus-preference input[type="checkbox"] {
+  appearance: auto; width: 20px; min-width: 20px; height: 20px; min-height: 20px;
+  padding: 0; margin: 0; flex: 0 0 20px; accent-color: #5265e7;
+}
+#setupForm .reception-toggle:has(input:disabled) { color: #6d7b92; }
+#placementWorkspace details, .placement-publication-review details { border: 1px solid #dce4f0; border-radius: 12px; padding: 12px; margin: 12px 0; min-width: 0; }
+#placementWorkspace summary { cursor: pointer; font-weight: 750; color: #354669; padding: 5px 0; overflow-wrap: anywhere; }
+#placementWorkspace .placement-student-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; margin: 12px 0; }
+#placementWorkspace .placement-student-picker label,
+#placementWorkspace label:has(input[type="checkbox"]) { display: flex; gap: 9px; align-items: center; min-height: 44px; min-width: 0; padding: 7px 10px; box-sizing: border-box; overflow-wrap: anywhere; }
+#placementWorkspace .placement-student-picker label { border: 1px solid #dce4f0; border-radius: 10px; background: #f8faff; }
+#placementWorkspace .placement-student-picker label:has(input:checked) { background: #edf2ff; border-color: #96a5f2; }
+#placementWorkspace .placement-review-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px; margin: 12px 0; }
+#placementWorkspace .placement-review-metrics > div { display: grid; gap: 5px; padding: 12px; background: #f5f7fb; border: 1px solid #e2e8f2; border-radius: 10px; }
+#placementWorkspace .placement-review-metrics strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+#placementWorkspace .placement-publication-review { padding: clamp(12px, 2vw, 20px); box-sizing: border-box; }
+#placementWorkspace > button, #placementWorkspace details > button, #placementWorkspace .placement-publication-review > button { margin: 5px 6px 5px 0; max-width: 100%; }
+#placementWorkspace details > select, .campus-preference select, .campus-grant input { max-width: 100%; box-sizing: border-box; }
+.campus-preference label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.field:has(> #desiredCount) { border: 1px solid #d8e2f3; padding: 14px; border-radius: 12px; background: #f1f5fc; }
+#desiredCount { max-width: 180px; font-size: 16px; font-variant-numeric: tabular-nums; box-sizing: border-box; }
+.flexible-pending-notice, .flexible-qr-notice, .flexible-resubmission-notice, .published-group { box-sizing: border-box; min-width: 0; }
+@media (max-width: 600px) {
+  #setupForm .reception-options { grid-template-columns: minmax(0, 1fr); }
+  #placementWorkspace > button, #placementWorkspace details > button, #placementWorkspace .placement-publication-review > button { width: 100%; margin-right: 0; }
+  #desiredCount { max-width: 100%; }
+}
