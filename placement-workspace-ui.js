@@ -235,7 +235,24 @@ export function mountPlacementWorkspace(root,{access,controller,guarded,course,r
       add:row=>guarded('授業追加',()=>controller.edit([],[row])),
       remove:row=>guarded('授業削除',()=>controller.edit([row],[])),
       lock:(row,value)=>guarded(value?'授業固定':'固定解除',()=>controller.lock(row,value))};
-    showTimetable(panel,d.rows,'draft',editing);showRows(panel,d.rows);
+    const layout=element(doc,'div',undefined,'booking-placement-grid');
+    const left=element(doc,'aside',undefined,'panel booking-placement-side');
+    const center=element(doc,'div',undefined,'booking-placement-main');
+    const right=element(doc,'aside',undefined,'panel booking-placement-side');
+    const assignedCounts=new Map();for(const row of d.rows)assignedCounts.set(row.studentId,(assignedCounts.get(row.studentId)||0)+1);
+    const unplaced=view.students.filter(st=>(assignedCounts.get(st.studentId)||0)<st.desiredCount);
+    left.append(element(doc,'h3','未配置の生徒 '+unplaced.length+'名'));
+    const search=element(doc,'input');search.type='search';search.placeholder='生徒名で検索';search.setAttribute('aria-label','未配置生徒の検索');search.disabled=blocked;
+    const listBox=element(doc,'ul',undefined,'booking-unplaced');
+    const drawUnplaced=()=>{listBox.replaceChildren();for(const st of unplaced){const name=names.get(st.studentId)||st.studentId;if(!name.includes(search.value))continue;const count=assignedCounts.get(st.studentId)||0;const li=element(doc,'li');li.append(element(doc,'strong',name),element(doc,'small','配置 '+count+' / '+st.desiredCount+' コマ'));listBox.append(li);}if(!listBox.children.length)listBox.append(element(doc,'li','該当なし'));};
+    search.addEventListener('input',drawUnplaced);left.append(search,listBox);drawUnplaced();
+    center.append(element(doc,'h3','配置エディター（時間割）'));
+    right.append(element(doc,'h3','配置サマリー'));
+    const metrics=element(doc,'div',undefined,'booking-placement-metrics');
+    for(const [label,value] of [['希望コマ数',d.summary.desired],['配置済み',d.summary.assigned],['未配置',d.summary.missing],['定員警告',d.warnings.length],['固定授業',d.fixed.length+d.manualLocks.length]]){const m=element(doc,'div');m.append(element(doc,'small',label),element(doc,'strong',value));metrics.append(m);}
+    right.append(metrics,element(doc,'p',rate(d),'muted'),element(doc,'p','下書きの編集は各操作ごとに保存されます。','muted'));
+    layout.append(left,center,right);panel.append(layout);
+    showTimetable(center,d.rows,'draft',editing);showRows(center,d.rows);
     const partial=element(doc,'details');partial.append(element(doc,'summary','部分再最適化'));
     partial.append(element(doc,'p','対象生徒を選択してください。固定済み授業は保持し、選択していない生徒の配置は維持します。','muted'));
     const chosen=new Set(), list=element(doc,'div',undefined,'placement-student-picker');
@@ -253,7 +270,7 @@ export function mountPlacementWorkspace(root,{access,controller,guarded,course,r
     partial.append(mode);
     const run=actions('選択した生徒を再最適化',()=>controller.reoptimize([...chosen],mode.value),partial);
     function sync(){run.disabled=blocked||chosen.size===0;}sync();
-    panel.append(partial);
+    right.append(partial);
     const review=element(doc,'section',undefined,'panel placement-publication-review');
     review.append(element(doc,'h3','公開前確認'),element(doc,'p','最新の下書きをサーバーで再検証します。確認を完了しても正式公開は行いません。','muted'));
     actions('公開前の内容を確認する',()=>controller.previewPublication(),review);

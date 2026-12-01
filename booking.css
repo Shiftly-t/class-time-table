@@ -804,3 +804,61 @@ td button {
   #placementWorkspace > button, #placementWorkspace details > button, #placementWorkspace .placement-publication-review > button { width: 100%; margin-right: 0; }
   #desiredCount { max-width: 100%; }
 }
+
+
+/* Seasonal booking desktop/tablet workspace; scoped to the staff page only. */
+.booking-admin-redesign .main{width:100%;max-width:1680px;padding:18px clamp(12px,2vw,30px) 36px}
+html.booking-embedded .booking-admin-redesign .main{padding:0 4px 24px}
+.booking-admin-redesign #app{display:grid;gap:12px;min-width:0}
+.booking-admin-redesign #app .panel{padding:16px;border-radius:13px;min-width:0}
+.booking-admin-redesign #app .panel+.panel{margin-top:0}
+.booking-admin-redesign #app h2{font-size:17px;line-height:1.4;margin:0 0 8px}
+.booking-admin-redesign .page-title{margin:0 0 10px}
+.booking-admin-redesign .page-title h1{font-size:23px;margin:0 0 4px}
+.booking-admin-redesign .page-title .eyebrow{display:none}
+.booking-admin-redesign .booking-course-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,32%);gap:14px;align-items:center}
+.booking-admin-redesign .booking-course-info{display:flex;gap:12px;align-items:center;min-width:0}
+.booking-admin-redesign .booking-course-symbol{display:grid;place-items:center;background:#edf0ff;color:#4f63e9;width:48px;height:48px;border-radius:12px;flex:none;font-size:25px}
+.booking-admin-redesign .booking-course-info h2{font-size:21px!important;margin:3px 0!important;overflow-wrap:anywhere}
+.booking-admin-redesign .booking-course-info p{margin:4px 0 0}
+.booking-admin-redesign .booking-course-choice{min-width:0}
+.booking-admin-redesign .booking-section-nav{background:#fff;padding:6px;border:1px solid #e2e8f2;border-radius:13px}
+.booking-admin-redesign .booking-nav-buttons{display:flex;gap:6px;flex-wrap:wrap}
+.booking-admin-redesign .booking-nav-buttons button{flex:1 0 auto;padding:9px 11px;min-height:44px;font-size:13px;white-space:nowrap}
+.booking-admin-redesign .booking-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1fr) minmax(0,1.35fr);gap:10px}
+.booking-admin-redesign .booking-kpi{display:flex;flex-direction:column;gap:5px;background:#f8faff}
+.booking-admin-redesign .booking-kpi-warn{background:#fffbf3}
+.booking-admin-redesign .booking-kpi small{font-weight:750;color:#586783}
+.booking-admin-redesign .booking-kpi strong{font-size:clamp(17px,1.55vw,25px);color:#18243c;overflow-wrap:anywhere}
+.booking-admin-redesign .booking-dashboard-grid{display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,2.3fr) minmax(180px,1fr);gap:12px;align-items:start}
+.booking-admin-redesign .booking-progress ul{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:15px}
+.booking-admin-redesign .booking-progress li{display:flex;align-items:flex-start;gap:8px}
+.booking-admin-redesign .booking-step-dot{border:1px solid #dce3ef;border-radius:50%;width:24px;height:24px;display:grid;place-items:center;flex:none;color:#64748b}
+.booking-admin-redesign .booking-step-dot.is-done{background:#e1f5e8;color:#167c43;border-color:#c8e9d3}
+.booking-admin-redesign .booking-progress small{display:block;color:#64748b;margin-top:3px;font-size:12px}
+.booking-admin-redesign .booking-summary-table table{min-width:0;font-size:12px}
+.booking-admin-redesign .booking-summary-table th,.booking-admin-redesign .booking-summary-table td{padding:9px 7px;white-space:nowrap}
+.booking-admin-redesign .booking-quick{display:grid;gap:8px}
+.booking-admin-redesign .booking-quick button{width:100%;text-align:left}
+.booking-admin-redesign .booking-bottom-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.booking-admin-redesign .booking-reception-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(240px,1fr);gap:12px;align-items:start}
+.booking-admin-redesign .booking-reception-side{display:grid;gap:12px}
+.booking-admin-redesign .booking-reception-side dl{margin:0;display:grid;gap:12px}
+.booking-admin-redesign .booking-reception-side dt{font-size:12px;color:#64748b}
+.booking-admin-redesign .booking-reception-side dd{margin:2px 0 0;font-weight:700;overflow-wrap:anywhere}
+.booking-admin-redesign .booking-setup-dates{grid-template-columns:repeat(2,minmax(0,1fr))}
+.booking-admin-redesign .booking-reception-grid .noticebox{padding:12px}
+.booking-admin-redesign .booking-placement-grid{display:grid;grid-template-columns:minmax(160px,.8fr) minmax(0,2.5fr) minmax(180px,1fr);gap:12px;align-items:start;margin-top:12px}
+.booking-admin-redesign .booking-placement-side{display:grid;gap:10px;min-width:0}
+.booking-admin-redesign .booking-placement-main{min-width:0}
+.booking-admin-redesign .booking-unplaced{max-height:480px;overflow:auto;list-style:none;padding:0;margin:8px 0}
+.booking-admin-redesign .booking-unplaced li{border:1px solid #e2e8f2;border-radius:8px;margin:6px 0;padding:9px;overflow-wrap:anywhere}
+.booking-admin-redesign .booking-unplaced small{display:block;color:#64748b}
+.booking-admin-redesign .booking-placement-metrics{display:grid;gap:8px}
+.booking-admin-redesign .booking-placement-metrics>div{background:#f2f5fd;border-radius:8px;padding:10px;display:grid;gap:3px}
+.booking-admin-redesign .booking-placement-metrics strong{font-size:20px;color:#18243c}
+.booking-admin-redesign #placementWorkspace>.placement-publication-review{margin-top:14px}
+.booking-admin-redesign .booking-placement-main .editor-grid-wrap{max-width:100%;overflow:auto}
+@media(max-width:1150px){.booking-admin-redesign .booking-dashboard-grid{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}.booking-admin-redesign .booking-quick{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr))}.booking-admin-redesign .booking-quick h2{grid-column:1/-1}.booking-admin-redesign .booking-placement-grid{grid-template-columns:minmax(170px,1fr) minmax(0,3fr)}.booking-admin-redesign .booking-placement-side:last-child{grid-column:1/-1}.booking-admin-redesign .booking-placement-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:900px){.booking-admin-redesign .booking-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.booking-admin-redesign .booking-reception-grid{grid-template-columns:minmax(0,1fr)}.booking-admin-redesign .booking-reception-side{grid-template-columns:repeat(2,minmax(0,1fr))}.booking-admin-redesign .booking-course-head{grid-template-columns:minmax(0,1fr)}.booking-admin-redesign .booking-dashboard-grid{grid-template-columns:minmax(0,1fr)}.booking-admin-redesign .booking-placement-grid{grid-template-columns:minmax(0,1fr)}.booking-admin-redesign .booking-unplaced{max-height:180px}.booking-admin-redesign .booking-quick{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.booking-admin-redesign .booking-kpis,.booking-admin-redesign .booking-bottom-grid,.booking-admin-redesign .booking-reception-side,.booking-admin-redesign .booking-setup-dates{grid-template-columns:1fr 1fr}.booking-admin-redesign .booking-nav-buttons button{flex:1 1 40%}}

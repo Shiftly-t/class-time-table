@@ -8,7 +8,7 @@ import {
   httpsCallable,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-functions.js';
 import { createBookingTransport, receptionConfigureFields } from './booking-transport.js';
-import { createPlacementWorkspace, mountPlacementWorkspace } from './placement-workspace-ui.js';
+import { createPlacementWorkspace, mountPlacementWorkspace } from './placement-workspace-ui.js?v=qa-booking-layout-02';
 import { placementPublicationAvailable } from './placement-workspace-contract.js';
 import { createCampusController,mountCampusPreference } from './campus-preference-ui.js';
 import * as config from './config.js';
@@ -498,27 +498,39 @@ function setup() {
   <p class="hint">受付開始後は締切の延長のみ可能です。休校日が後から追加された場合も、新規予約は自動停止します。既存の希望・確定授業は削除されません。</p>
  </section>`;
 }
+function placementTabAvailable() {
+  return placementQa && settings?.bookingMode==='flexible' && placementCapabilities?.placementApiEnabled===true && ['owner','admin'].includes(staffRole);
+}
 function controls() {
-  return `<section class="panel"><div class="row"><div><h2>管理する講習</h2><p class="muted">必要な講習を選択してください。</p></div><span class="badge ${settings?.enabled ? 'ok' : 'gray'}">${settings?.enabled ? '予約枠同期済み' : '準備中'}</span></div><label class="field">講習を選択<select id="courseSelect">${courses.map((c) => `<option value="${esc(c.id)}" ${c.id === courseId ? 'selected' : ''}>${esc(datedCourseName(c.name, c.startDate))}　${esc(c.startDate)}〜${esc(c.endDate)}</option>`).join('')}</select></label><nav aria-label="講習予約メニュー">
-<div class="actions">${bookingTab('dashboard', 'ダッシュボード')}${bookingTab('qr', 'QR管理')}${bookingTab('settings', '受付管理')}${bookingTab('students', '生徒別希望一覧')}${bookingTab('dates', '日時別希望一覧')}${bookingTab('capacity', '定員・空き枠')}${bookingTab('teachers', '講師の担当上限')}</div>
-<details style="margin-top:14px"><summary>講習予約機能の使い方</summary><p class="muted">自動配置・配置エディター・一括確定／公開は、希望日時方式の講習で有効な機能のみ表示されます。固定方式の個別確定・公開は生徒別希望一覧から利用できます。</p></details></nav></section>`;
+  const periodText = (course?.periods || []).map((p,i)=>`${i+1}限 ${p.start}〜${p.end}`).join(' ／ ');
+  return `<section class="panel booking-course-head"><div class="booking-course-info"><div class="booking-course-symbol" aria-hidden="true">▦</div><div><span class="eyebrow">管理する講習</span><h2>${course?esc(datedCourseName(course.name,course.startDate)):'講習を選択'}</h2><strong>${course?esc(course.startDate+' 〜 '+course.endDate):''}</strong><p class="muted">${esc(periodText)}</p></div></div><div class="booking-course-choice"><label class="field">講習を選択<select id="courseSelect">${courses.map(c=>`<option value="${esc(c.id)}" ${c.id===courseId?'selected':''}>${esc(datedCourseName(c.name,c.startDate))}　${esc(c.startDate)}〜${esc(c.endDate)}</option>`).join('')}</select></label><span class="badge ${settings?.enabled?'ok':'gray'}">${settings?.enabled?'予約枠同期済み':'準備中'}</span></div></section><nav class="booking-section-nav" aria-label="講習予約メニュー"><div class="booking-nav-buttons">${bookingTab('dashboard','ダッシュボード')}${bookingTab('settings','受付管理')}${placementTabAvailable()?bookingTab('placement','自動配置'):''}${bookingTab('students','生徒別希望一覧')}${bookingTab('dates','日時別希望一覧')}${bookingTab('capacity','定員・空き枠')}${bookingTab('qr','QR管理')}${bookingTab('teachers','講師の担当上限')}</div></nav>`;
 }
 function bookingTab(key, label) {
   return b("tab:" + key, label, tab === key ? "primary" : "secondary", tab === key ? 'aria-current="page"' : "");
 }
 function dashboard() {
-  const counts = new Map();
-  for (const row of roster) {
-    const key = status(row);
-    counts.set(key, (counts.get(key) || 0) + 1);
-  }
-  const labels = ["未回答", "不参加", "提出済み", "一部確定", "確定済み"];
-  const submitted = labels.slice(2).reduce((sum, key) => sum + (counts.get(key) || 0), 0);
-  return '<section class="panel"><h2>講習予約ダッシュボード</h2>' +
-    '<p class="muted">対象生徒 '+ roster.length + '名 ／ 希望提出済み ' + submitted + '名</p>' +
-    '<div class="grid2">' + labels.map((key) => '<div class="noticebox" style="margin:0"><strong>' + key +
-      '</strong><p style="margin:6px 0 0">' + (counts.get(key) || 0) + '名</p></div>').join("") + '</div>' +
-    '<p class="hint">予約枠の同期状況は上部に表示します。新しい自動調整方式は未実装です。</p></section>';
+  const counts=new Map();
+  for(const row of roster){const key=status(row);counts.set(key,(counts.get(key)||0)+1);}
+  const submitted=roster.filter(r=>r.status==='submitted').length;
+  const unanswered=counts.get('未回答')||0;
+  const confirmed=roster.reduce((n,r)=>n+(Number.isSafeInteger(r.confirmed)&&r.confirmed>=0?r.confirmed:0),0);
+  const flexible=settings?.bookingMode==='flexible';
+  const kpi=(label,value,sub='',tone='')=>`<div class="panel booking-kpi ${tone}"><small>${esc(label)}</small><strong>${esc(value)}</strong><span class="muted">${esc(sub)}</span></div>`;
+  const slotsByDate=new Map();
+  for(const s of demand){if(!slotsByDate.has(s.date))slotsByDate.set(s.date,[]);slotsByDate.get(s.date).push(s);}
+  const periods=course?.periods||[];
+  const dates=[...slotsByDate.keys()].sort();
+  const table=`<div class="tablewrap booking-summary-table"><table><thead><tr><th>日付</th>${periods.map((p,i)=>`<th>${i+1}限<br><small>${esc(p.start)}</small></th>`).join('')}<th>残り枠／定員</th></tr></thead><tbody>${dates.map(date=>{const rows=slotsByDate.get(date);const enabled=rows.filter(x=>!x.disabled);const total=enabled.reduce((n,x)=>n+x.capacity,0);const remaining=enabled.reduce((n,x)=>n+x.remaining,0);return `<tr><th>${esc(dateText(date))}</th>${periods.map(p=>{const x=rows.find(q=>q.start===p.start&&q.end===p.end);return `<td>${!x?'—':x.disabled?'休講':esc(x.remaining+' / '+x.capacity)}</td>`;}).join('')}<td>${esc(remaining+' / '+total)}</td></tr>`;}).join('')||`<tr><td colspan="${periods.length+2}">予約枠がありません</td></tr>`}</tbody></table></div>`;
+  const step=(label,value,done)=>`<li><span class="booking-step-dot ${done?'is-done':''}" aria-hidden="true">${done?'✓':'○'}</span><div><strong>${esc(label)}</strong><small>${esc(value)}</small></div></li>`;
+  const quick=(key,label,primary=false)=>b('tab:'+key,label,primary?'primary':'secondary');
+  return `<div class="booking-kpis">${kpi('申込人数',submitted+'名','対象 '+roster.length+'名')}${kpi('未回答',unanswered+'名','不参加 '+(counts.get('不参加')||0)+'名','booking-kpi-warn')}${kpi('確定済み',confirmed+'コマ','確定授業の合計')}${kpi('受付方式',settings?(flexible?'希望日時方式':'固定方式'):'未設定')}${kpi('受付締切',settings?.closingAt?fmtTime(settings.closingAt).replace('T',' '):'未設定')}</div><div class="booking-dashboard-grid"><section class="panel booking-progress"><h2>進行状況</h2><ul>${step('受付設定',settings?.enabled?'予約枠同期済み':'未同期',!!settings?.enabled)}${step('希望提出',submitted+'名提出済み',submitted>0&&unanswered===0)}${step('自動配置',flexible?'配置画面で確認':'固定方式',false)}${step('確定・公開',confirmed+'コマ確定（公開状況は詳細へ）',false)}</ul></section><section class="panel booking-summary"><h2>予約状況（日別サマリー）</h2><p class="muted">残り枠／定員。APIが返す予約枠の値を表示します。配置完了率とは異なります。</p>${table}</section><section class="panel booking-quick"><h2>クイック操作</h2>${quick('settings','受付管理を開く',true)}${placementTabAvailable()?quick('placement','自動配置を開く'):''}${quick('students','生徒希望を確認')}${quick('capacity','空き枠を見る')}${quick('qr','QR管理を開く')}</section></div><div class="booking-bottom-grid"><section class="panel"><h2>講師の担当上限</h2><p>通常上限：講師1人あたり最大2名／コマ</p><p class="muted">手動配置の超過は公開前に確認します。</p>${quick('teachers','講師の勤務希望を見る')}</section><section class="panel"><h2>注意事項</h2><p class="muted">受付開始後は受付方式の変更が制限されます。希望日時方式の候補数は実際の受講コマ数とは異なります。公開前には最新の配置内容を確認してください。</p></section></div>`;
+}
+function receptionWorkspace(){
+  const configured=settings?.bookingMode==='flexible'?'希望日時方式':'固定方式';
+  const opening=settings?.openingAt?fmtTime(settings.openingAt).replace('T',' '):'未設定';
+  const closing=settings?.closingAt?fmtTime(settings.closingAt).replace('T',' '):'未設定';
+  const timesValid=!!(settings?.openingAt&&settings?.closingAt&&Date.parse(settings.openingAt)<Date.parse(settings.closingAt));
+  return `<div class="booking-reception-grid">${setup()}<aside class="booking-reception-side"><section class="panel"><h2>保存済みの受付設定</h2><dl><div><dt>受付方式</dt><dd>${settings?esc(configured):'未設定'}</dd></div><div><dt>受付開始（日本時間）</dt><dd>${esc(opening)}</dd></div><div><dt>受付締切（日本時間）</dt><dd>${esc(closing)}</dd></div><div><dt>受付方式の変更</dt><dd>${receptionConfiguration?.editable===true&&placementQa&&['owner','admin'].includes(staffRole)?'変更可能':'変更不可'}</dd></div></dl></section><section class="panel"><h2>確認チェック</h2><p>${timesValid?'✓':'○'} 受付開始・締切の順序（保存済み）</p><p>${course?.periods?.length?'✓':'○'} 講習時間帯の登録</p><p>${settings?.enabled?'✓':'○'} 予約枠の同期状態</p><p class="muted">休校日などは保存・同期時に既存の処理で確認されます。</p></section><section class="panel"><h2>注意事項</h2><p class="muted">受付開始後は締切の延長のみ可能です。動的受付制御は希望日時方式の受付可能枠を調整する機能です。</p></section></aside></div>`;
 }
 function qrStudentDetail() {
   const student = detail?.student;
@@ -651,6 +663,7 @@ function adminEdit() {
 }
 function render() {
   if (!authorized) return;
+  if(tab==='placement'&&!placementTabAvailable())tab='dashboard';
   if (!courses.length) {
     $('app').innerHTML =
       '<h2>講習が登録されていません</h2><p class="muted">先に講習期間管理で講習を登録してください。</p>';
@@ -660,7 +673,9 @@ function render() {
     '<div id="app">' +
     controls() +
     (tab === 'dashboard'
-      ? dashboard() + listStudents()
+      ? dashboard()
+      : tab === 'placement'
+        ? (placementTabAvailable()?'':'<section class="panel">この講習では自動配置を利用できません。</section>')
       : tab === 'students' || tab === 'qr'
         ? listStudents()
       : tab === 'dates'
@@ -669,7 +684,7 @@ function render() {
           ? capacity()
           : tab === 'teachers'
             ? teacherLimits()
-            : setup()) +
+            : receptionWorkspace()) +
     ((tab === 'students' || tab === 'dashboard') && studentId && ['published', 'unpublished'].includes(editorMode)
       ? editPublished(editorKey)
       : (tab === 'students' || tab === 'dashboard') && studentId && editorMode === 'admin'
@@ -677,14 +692,14 @@ function render() {
         : '') +
     '</div>';
   wire();
-  if(placementQa&&settings?.bookingMode==='flexible'&&placementCapabilities?.placementApiEnabled===true&&['dashboard','students'].includes(tab)){
+  if(placementQa&&settings?.bookingMode==='flexible'&&placementCapabilities?.placementApiEnabled===true&&['placement','students'].includes(tab)){
     if(!campusController){const c=courseId,epoch=authEpoch;campusController=createCampusController({api,courseId:c,isCurrent:()=>authorized&&authEpoch===epoch&&courseId===c});}
     const panel=mountCampusPreference($('app'),{access:{isQa:placementQa,capabilities:placementCapabilities,role:staffRole},
       controller:campusController,guarded,roster,slots:demand,blocked:busy||transport.hasPending(),
       onSaved:async()=>{placementController=null;await reloadCourse();}});
     if(panel)$('app').append(panel);
   }
-  if (placementQa && settings?.bookingMode==='flexible' && placementCapabilities?.placementApiEnabled===true && tab==='dashboard') {
+  if (placementQa && settings?.bookingMode==='flexible' && placementCapabilities?.placementApiEnabled===true && tab==='placement') {
     if (!placementController) {
       const c=courseId, epoch=authEpoch;
       placementController=createPlacementWorkspace({api,courseId:c,isCurrent:()=>authorized && epoch===authEpoch && courseId===c,
@@ -879,6 +894,7 @@ async function runAction(a) {
   if (!canInteract()) return;
   if (a.startsWith('tab:')) {
     tab = a.slice(4);
+    if(tab==='placement'&&!placementTabAvailable())tab='dashboard';
     editorMode = '';
     render();
     return;
