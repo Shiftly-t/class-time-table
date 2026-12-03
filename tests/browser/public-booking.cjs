@@ -132,6 +132,79 @@ async function publicBookingResponseChecks(page, server, fixtureUrl) {
   assert.deepEqual(await requests(page, fixtureUrl), ['view', 'submit', 'view', 'view']);
   await page.locator('[data-act="edit"]').click();
   assert.equal(await page.locator('[data-slot]').getAttribute('aria-pressed'), 'true');
+
+  // Flexible mode uses separate candidate and desired counts, not legacy reservation writes.
+  const credentials = new URLSearchParams({ c: courseId, s: 'student-fixture', t: 'x'.repeat(42) });
+  await page.goto(`${server.origin}/course-booking.html?fixture=flexible#${credentials}`);
+  await page.locator('#nameInput').waitFor();
+  const second = courseId + '__2026-11-12__1';
+  const third = courseId + '__2026-11-12__2';
+  await page.evaluate(async ({ fixtureUrl, view, second, third }) => {
+    const { fixture } = await import(fixtureUrl);
+    let p = { status: 'unanswered', revision: 0, candidateSlotIds: [], desiredCount: 0, remarks: '' };
+    fixture.handleCallable('bookingPublicApi', (request) => {
+      const { action } = request;
+      if (action === 'view') return view;
+      if (action === 'preferenceView') return { mode: 'flexible', preference: p };
+      if (['preferenceSubmit','preferenceChange','preferenceDecline'].includes(action)) {
+        if (p.revision !== 0 || action==='preferenceChange' || request.expectedRevision !== p.revision || !request.requestId) throw Error('Invalid revision or receipt');
+        const declined = action === 'preferenceDecline';
+        p = { status: declined ? 'declined' : 'submitted', revision: p.revision + 1,
+          candidateSlotIds: declined ? [] : request.candidateSlotIds,
+          desiredCount: declined ? 0 : request.desiredCount, remarks: declined ? '' : request.remarks.trim() };
+        return { mode: 'flexible', preference: p };
+      }
+      throw Error('Unexpected action: ' + action);
+    });
+  }, { fixtureUrl, second, third, view: { ...openView, bookingMode: 'flexible',
+    course: { ...course, id: courseId, periods: [period, { start:'18:30', end:'19:25' }, { start:'19:30', end:'20:25' }] },
+    slots: [{ ...slot, remaining: 2 }, { ...slot, id: second, start:'18:30',end:'19:25',remaining: 2 },
+      { ...slot, id: third,start:'19:30',end:'20:25',remaining: 0 }] } });
+  await page.locator('#nameInput').fill('試験用生徒');
+  await page.locator('#nameForm button').click();
+  await page.locator('[data-act="join"]').click();
+  assert.equal(await page.locator('[data-slot="'+third+'"]').isDisabled(), true);
+  await page.locator('[data-slot="'+slotId+'"]').click();
+  await page.locator('[data-slot="'+second+'"]').click();
+  await page.locator('#desiredCount').fill('3');
+  assert.equal(await page.locator('[data-act="review"]').isDisabled(), true);
+  await page.locator('#desiredCount').fill('1');
+  await page.locator('#remarks').fill('試験用備考');
+  await page.locator('[data-act="review"]').click();
+  await page.getByRole('heading', { name: '申し込み内容の最終確認' }).waitFor();
+  assert.match(await page.locator('#root').textContent(), /受講可能日時：2候補/);
+  assert.match(await page.locator('#root').textContent(), /希望受講コマ数：1コマ/);
+  await page.locator('[data-act="submit"]').click();
+  const prompt=page.locator('#finalResponseConfirmation');
+  await prompt.waitFor({state:'visible'});
+  assert.match(await prompt.textContent(), /校舎へ直接ご連絡いただく必要/);
+  assert.deepEqual(await requests(page,fixtureUrl),['view','preferenceView']);
+  await prompt.getByRole('button',{name:'戻る',exact:true}).click();
+  await prompt.waitFor({state:'detached'});
+  assert.match(await page.locator('#root').textContent(), /希望受講コマ数：1コマ/);
+  assert.match(await page.locator('#root').textContent(), /試験用備考/);
+  assert.deepEqual(await requests(page,fixtureUrl),['view','preferenceView']);
+  await page.locator('[data-act="submit"]').click();
+  await prompt.waitFor({state:'visible'});
+  await page.keyboard.press('Escape');
+  await prompt.waitFor({state:'detached'});
+  assert.deepEqual(await requests(page,fixtureUrl),['view','preferenceView']);
+  await page.locator('[data-act="submit"]').click();
+  await prompt.getByRole('button',{name:'提出を確定する',exact:true}).click();
+  await page.locator('#bookingNoticeClose').click();
+  await page.getByText('申し込み提出済み', { exact: true }).waitFor();
+  await page.getByRole('heading',{name:'授業日程はまだ確定していません'}).waitFor();
+  await page.getByRole('heading',{name:'QRコードは大切に保管してください'}).waitFor();
+  assert.match(await page.locator('.flexible-pending-notice').textContent(), /確定・公開しましたら、このQRコードから時間割/);
+  assert.match(await page.locator('.flexible-pending-notice').textContent(), /定期的にご確認ください/);
+  assert.match(await page.locator('.flexible-qr-notice').textContent(), /講習が終了するまで/);
+  assert.equal(await page.getByRole('heading',{name:'公開済みの授業日程'}).count(),0);
+  assert.match(await page.locator('#root').textContent(), /提出後はオンラインで変更できません/);
+  assert.match(await page.locator('#root').textContent(), /校舎へ直接ご連絡ください/);
+  for(const action of ['edit','join','declineReview','submit','decline'])assert.equal(await page.locator('[data-act="'+action+'"]').count(),0);
+  assert.deepEqual(await requests(page, fixtureUrl), ['view','preferenceView',
+    'preferenceSubmit','view','preferenceView']);
+
 }
 
 module.exports = { publicBookingResponseChecks };

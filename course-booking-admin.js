@@ -7,7 +7,19 @@ import {
   getFunctions,
   httpsCallable,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-functions.js';
-import { createBookingTransport } from './booking-transport.js';
+import { createBookingTransport, receptionConfigureFields } from './booking-transport.js';
+import { createPlacementWorkspace, mountPlacementWorkspace } from './placement-workspace-ui.js?v=qa-booking-layout-02';
+import { placementPublicationAvailable } from './placement-workspace-contract.js';
+import { createCampusController,mountCampusPreference } from './campus-preference-ui.js';
+import {
+  provisionalReceptionAvailable,
+  provisionalReceptionPolicy,
+  provisionalReceptionSlot,
+  provisionalReceptionView,
+  validProvisionalReceptionView,
+  validReceptionOverride,
+  validReceptionThreshold,
+} from './provisional-reception-contract.js';
 import * as config from './config.js';
 import { firebaseTargetForPage } from './firebase-target.js';
 import { bookingAppCheckSiteKey } from './booking-config.js';
@@ -35,6 +47,7 @@ const $ = (s) => document.getElementById(s),
 let courses = [],
   courseId = '',
   settings = null,
+  receptionConfiguration = null,
   course = null,
   roster = [],
   demand = [],
@@ -43,7 +56,7 @@ let courses = [],
   studentId = '',
   search = '',
   filter = 'all',
-  tab = 'students',
+  tab = 'dashboard',
   busy = false,
   draft = [],
   printItems = [];
@@ -51,9 +64,21 @@ let authEpoch = 0,
   authorized = false,
   cancelConfirmation = null;
 let printWindow = null;
+let placementController=null, campusController=null, placementCapabilities=null, staffRole=null;
+let provisionalReception = null;
+const placementQa = location.origin==='https://shiftly-t-test.web.app' &&
+  document.documentElement.dataset.shiftlyEnvironment==='qa' && firebaseConfig.projectId==='shiftly-t-test' &&
+  databaseId==='shiftly-qa-v1' && callableNames.bookingAdmin==='qaBookingAdminApi';
+const canPublishPlacement=c=>authorized&&courseId===c&&settings?.bookingMode==='flexible'&&
+  placementPublicationAvailable({isQa:placementQa,role:staffRole,capabilities:placementCapabilities});
+const canViewProvisional = () => authorized && settings?.bookingMode === 'flexible' &&
+  provisionalReceptionAvailable({ isQa: placementQa, role: staffRole, capabilities: placementCapabilities });
+const canEditProvisional = () => canViewProvisional() &&
+  provisionalReception?.editable === true && !transport.hasPending();
 const transport = createBookingTransport({
   call,
   getSession: () => (authorized ? 'staff:' + authEpoch : null),
+  canPublish: fields=>canPublishPlacement(fields.courseId),
 });
 function clearPrintPreparation() {
   printItems = [];
@@ -69,9 +94,12 @@ function clearPrivateState() {
   busy = false;
   document.getElementById('bookingResultCheck')?.remove();
   authorized = false;
+  staffRole=null; placementController=null; campusController=null; placementCapabilities=null;
+  provisionalReception = null;
   courses = [];
   courseId = '';
   settings = null;
+  receptionConfiguration = null;
   course = null;
   roster = [];
   demand = [];
@@ -80,7 +108,7 @@ function clearPrivateState() {
   studentId = '';
   search = '';
   filter = 'all';
-  tab = 'students';
+  tab = 'dashboard';
   draft = [];
   printItems = [];
   editorMode = '';
@@ -203,6 +231,7 @@ function note(msg, isError = false, showSuccess = false) {
       guarded('送信結果の確認', async () => {
         clearPrintPreparation();
         await transport.confirmPending();
+        placementController=null;campusController=null;
         await reloadCourse();
       }),
     );
@@ -230,6 +259,7 @@ const readActionLabels = {
   teachers: '講師情報の取得',
   detail: '生徒詳細の取得',
   getQr: 'QRコードの取得',
+  [provisionalReceptionView]: '仮配置状況の取得',
 };
 
 function diagnosticCode(error) {
@@ -309,6 +339,10 @@ function validReadResponse(action, data, fields) {
         isRecord(data?.course) &&
         Array.isArray(data.course.periods) &&
         Object.hasOwn(data, 'settings') &&
+        (data.receptionConfiguration == null || (
+          Number.isSafeInteger(data.receptionConfiguration.revision) && data.receptionConfiguration.revision >= 0 &&
+          typeof data.receptionConfiguration.editable === 'boolean'
+        )) &&
         (data.course.id == null || data.course.id === fields.courseId)
       );
     case 'roster':
@@ -322,6 +356,8 @@ function validReadResponse(action, data, fields) {
       return Array.isArray(data?.teachers);
     case 'detail':
       return isRecord(data?.student) && (data.student.id == null || data.student.id === fields.studentId);
+    case provisionalReceptionView:
+      return validProvisionalReceptionView(data, fields.courseId);
     default:
       return true;
   }
@@ -390,6 +426,34 @@ function b(action, label, cls = 'secondary', props = '') {
 function badge(text) {
   return `<span class="badge ${text === '不参加' ? 'gray' : text === '確定済み' ? 'ok' : text === '一部確定' ? 'warn' : text === '未回答' ? 'bad' : ''}">${esc(text)}</span>`;
 }
+async function refreshProvisionalReception() {
+  provisionalReception = null;
+  if (!canViewProvisional()) return;
+  const target = courseId;
+  const epoch = authEpoch;
+  const view = await api(provisionalReceptionView, { courseId: target });
+  if (epoch === authEpoch && courseId === target && canViewProvisional()) provisionalReception = view;
+}
+
+async function changeProvisionalReception(action, fields, label) {
+  if (!canEditProvisional()) return;
+  const target = courseId;
+  const epoch = authEpoch;
+  const expectedSourceRevision = provisionalReception.sourceRevision;
+  await guarded(label, async () => {
+    try {
+      await api(action, { courseId: target, expectedSourceRevision, ...fields });
+    } catch (error) {
+      if (epoch === authEpoch && courseId === target) provisionalReception = null;
+      throw error;
+    }
+    if (epoch === authEpoch && courseId === target) {
+      placementController = null;
+      await refreshProvisionalReception();
+    }
+  });
+}
+
 async function reloadCourse(nextCourseId = courseId, nextStudentId = studentId) {
   if (!nextCourseId) return;
   const epoch = authEpoch;
@@ -415,14 +479,30 @@ async function reloadCourse(nextCourseId = courseId, nextStudentId = studentId) 
     editorKey = '';
     draft = [];
   }
+  if(nextCourseId!==courseId){placementController=null;campusController=null;placementCapabilities=null;}
   courseId = nextCourseId;
   course = nextCourse;
   settings = nextSettings.settings;
+  receptionConfiguration = nextSettings.receptionConfiguration ?? null;
   roster = nextRows;
   demand = nextSlots;
   teachers = nextTeacherRows;
   studentId = selectedStudentId;
   detail = nextDetail;
+  provisionalReception = null;
+  if(placementQa && settings?.bookingMode==='flexible') {
+    placementCapabilities=null;
+    try {
+      const caps=await api('capabilities',{courseId:nextCourseId});
+      if(epoch===authEpoch && authorized && courseId===nextCourseId) placementCapabilities=caps;
+    } catch { if(epoch===authEpoch && courseId===nextCourseId) placementCapabilities=null; }
+  } else {placementCapabilities=null;placementController=null;campusController=null;}
+  // The optional placement read must not prevent use of existing booking screens.
+  try {
+    await refreshProvisionalReception();
+  } catch {
+    // The placement panel offers a fresh read when the view is unavailable.
+  }
 }
 async function load() {
   const epoch = authEpoch;
@@ -437,8 +517,23 @@ function setup() {
   const starts = settings?.openingAt || '',
     ends = settings?.closingAt || '';
   const legacyExcluded = settings?.excludedDates?.length || 0;
+  const mode = settings?.bookingMode === undefined ? 'fixed' : settings.bookingMode;
+  const dynamic = settings?.dynamicDemandControl === undefined ? false : settings.dynamicDemandControl;
+  const validReception = ['fixed', 'flexible'].includes(mode) && typeof dynamic === 'boolean';
+  const editable = validReception && placementQa && ['owner', 'admin'].includes(staffRole) &&
+    receptionConfiguration?.editable === true;
+  const modeLabel = mode === 'flexible' ? '希望日時方式' : '固定方式';
+  const receptionFields = editable ? `<div class="grid2 reception-options">
+    <label class="field">受付方式<select name="bookingMode">
+      <option value="fixed" ${mode === 'fixed' ? 'selected' : ''}>固定方式</option>
+      <option value="flexible" ${mode === 'flexible' ? 'selected' : ''}>希望日時方式</option>
+    </select></label>
+    <label class="field reception-toggle"><span><input type="checkbox" name="dynamicDemandControl" ${dynamic ? 'checked' : ''} ${mode === 'fixed' ? 'disabled' : ''}> 動的受付制御を使う</span></label>
+  </div>` : validReception
+    ? `<p>受付方式　${modeLabel}${mode === 'flexible' ? ` ／ 動的受付制御 ${dynamic ? 'あり' : 'なし'}` : ''}</p>`
+    : '<p>保存済みの受付方式を確認してください。</p>';
   return `<section class="panel"><h2>予約受付の設定</h2>
-  <p class="muted">講習期間・コマは「講習期間管理」、休校日は「休校日管理」、受入人数は講師の勤務希望・担当上限から自動取得します。ここで指定するのは受付期間のみです。</p>
+  <p class="muted">講習期間・コマは「講習期間管理」、休校日は「休校日管理」、受入人数は講師の勤務希望・担当上限から自動取得します。</p>
   <div class="noticebox"><strong>${esc(datedCourseName(course.name, course.startDate))}　${esc(course.startDate)}〜${esc(course.endDate)}</strong><br>
    <span class="muted">${course.periods
      .map((p, i) => `${i + 1}限 ${p.start}〜${p.end}`)
@@ -447,23 +542,141 @@ function setup() {
   <form id="setupForm"><div class="grid2 booking-setup-dates">
    <label class="field">受付開始（日本時間）<input name="openingAt" type="datetime-local" required value="${esc(fmtTime(starts))}"></label>
    <label class="field">受付締切（日本時間）<input name="closingAt" type="datetime-local" required value="${esc(fmtTime(ends))}"></label>
-  </div><div class="noticebox" style="margin-top:14px">
+  </div>${receptionFields}<div class="noticebox" style="margin-top:14px">
    <strong>予約枠は自動計算</strong><p class="muted" style="margin:7px 0 0">そのコマに勤務可能な講師の担当上限の合計で決まります。講師1人あたり最大2人です。個別定員の変更はできません。出勤可能な講師が0人なら予約枠も0です。</p>
    <p class="muted" style="margin:7px 0 0">休校日管理に登録した日、日曜・祝日はQRの希望日時から自動除外されます（特別開校日・模試は優先）。</p>
   </div>
   ${legacyExcluded ? `<p class="hint">※以前の設定で手動除外した日が${legacyExcluded}日あります。安全のため既存の除外設定を維持しています。</p>` : ''}
-  <div class="actions"><button type="submit" class="primary">受付期間を保存して予約枠を同期する</button></div></form>
+  <div class="actions"><button type="submit" class="primary">受付設定を保存して予約枠を同期する</button></div></form>
   <p class="hint">受付開始後は締切の延長のみ可能です。休校日が後から追加された場合も、新規予約は自動停止します。既存の希望・確定授業は削除されません。</p>
  </section>`;
 }
-function controls() {
-  return `<section class="panel"><div class="row"><div><h2>管理する講習</h2><p class="muted">必要な講習を選択してください。</p></div><span class="badge ${settings?.enabled ? 'ok' : 'gray'}">${settings?.enabled ? '予約枠同期済み' : '準備中'}</span></div><label class="field">講習を選択<select id="courseSelect">${courses.map((c) => `<option value="${esc(c.id)}" ${c.id === courseId ? 'selected' : ''}>${esc(datedCourseName(c.name, c.startDate))}　${esc(c.startDate)}〜${esc(c.endDate)}</option>`).join('')}</select></label><div class="actions">${b('tab:students', '生徒別希望一覧', tab === 'students' ? 'primary' : 'secondary')}${b('tab:dates', '日時別希望一覧', tab === 'dates' ? 'primary' : 'secondary')}${b('tab:capacity', '定員・空き枠', tab === 'capacity' ? 'primary' : 'secondary')}${b('tab:teachers', '講師の担当上限', tab === 'teachers' ? 'primary' : 'secondary')}${b('tab:settings', '講習設定', tab === 'settings' ? 'primary' : 'secondary')}</div></section>`;
+function placementTabAvailable() {
+  return placementQa && settings?.bookingMode==='flexible' && placementCapabilities?.placementApiEnabled===true && ['owner','admin'].includes(staffRole);
 }
-function listStudents() {
-  const rows = roster.filter(
+function controls() {
+  const periodText = (course?.periods || []).map((p,i)=>`${i+1}限 ${p.start}〜${p.end}`).join(' ／ ');
+  return `<section class="panel booking-course-head"><div class="booking-course-info"><div class="booking-course-symbol" aria-hidden="true">▦</div><div><span class="eyebrow">管理する講習</span><h2>${course?esc(datedCourseName(course.name,course.startDate)):'講習を選択'}</h2><strong>${course?esc(course.startDate+' 〜 '+course.endDate):''}</strong><p class="muted">${esc(periodText)}</p></div></div><div class="booking-course-choice"><label class="field">講習を選択<select id="courseSelect">${courses.map(c=>`<option value="${esc(c.id)}" ${c.id===courseId?'selected':''}>${esc(datedCourseName(c.name,c.startDate))}　${esc(c.startDate)}〜${esc(c.endDate)}</option>`).join('')}</select></label><span class="badge ${settings?.enabled?'ok':'gray'}">${settings?.enabled?'予約枠同期済み':'準備中'}</span></div></section><nav class="booking-section-nav" aria-label="講習予約メニュー"><div class="booking-nav-buttons">${bookingTab('dashboard','ダッシュボード')}${bookingTab('settings','受付管理')}${placementTabAvailable()?bookingTab('placement','自動配置'):''}${bookingTab('students','生徒別希望一覧')}${bookingTab('dates','日時別希望一覧')}${bookingTab('capacity','定員・空き枠')}${bookingTab('qr','QR管理')}${bookingTab('teachers','講師の担当上限')}</div></nav>`;
+}
+function bookingTab(key, label) {
+  return b("tab:" + key, label, tab === key ? "primary" : "secondary", tab === key ? 'aria-current="page"' : "");
+}
+function dashboard() {
+  const counts=new Map();
+  for(const row of roster){const key=status(row);counts.set(key,(counts.get(key)||0)+1);}
+  const submitted=roster.filter(r=>r.status==='submitted').length;
+  const unanswered=counts.get('未回答')||0;
+  const confirmed=roster.reduce((n,r)=>n+(Number.isSafeInteger(r.confirmed)&&r.confirmed>=0?r.confirmed:0),0);
+  const flexible=settings?.bookingMode==='flexible';
+  const kpi=(label,value,sub='',tone='')=>`<div class="panel booking-kpi ${tone}"><small>${esc(label)}</small><strong>${esc(value)}</strong><span class="muted">${esc(sub)}</span></div>`;
+  const slotsByDate=new Map();
+  for(const s of demand){if(!slotsByDate.has(s.date))slotsByDate.set(s.date,[]);slotsByDate.get(s.date).push(s);}
+  const periods=course?.periods||[];
+  const dates=[...slotsByDate.keys()].sort();
+  const table=`<div class="tablewrap booking-summary-table"><table><thead><tr><th>日付</th>${periods.map((p,i)=>`<th>${i+1}限<br><small>${esc(p.start)}</small></th>`).join('')}<th>残り枠／定員</th></tr></thead><tbody>${dates.map(date=>{const rows=slotsByDate.get(date);const enabled=rows.filter(x=>!x.disabled);const total=enabled.reduce((n,x)=>n+x.capacity,0);const remaining=enabled.reduce((n,x)=>n+x.remaining,0);return `<tr><th>${esc(dateText(date))}</th>${periods.map(p=>{const x=rows.find(q=>q.start===p.start&&q.end===p.end);return `<td>${!x?'—':x.disabled?'休講':esc(x.remaining+' / '+x.capacity)}</td>`;}).join('')}<td>${esc(remaining+' / '+total)}</td></tr>`;}).join('')||`<tr><td colspan="${periods.length+2}">予約枠がありません</td></tr>`}</tbody></table></div>`;
+  const step=(label,value,done)=>`<li><span class="booking-step-dot ${done?'is-done':''}" aria-hidden="true">${done?'✓':'○'}</span><div><strong>${esc(label)}</strong><small>${esc(value)}</small></div></li>`;
+  const quick=(key,label,primary=false)=>b('tab:'+key,label,primary?'primary':'secondary');
+  return `<div class="booking-kpis">${kpi('申込人数',submitted+'名','対象 '+roster.length+'名')}${kpi('未回答',unanswered+'名','不参加 '+(counts.get('不参加')||0)+'名','booking-kpi-warn')}${kpi('確定済み',confirmed+'コマ','確定授業の合計')}${kpi('受付方式',settings?(flexible?'希望日時方式':'固定方式'):'未設定')}${kpi('受付締切',settings?.closingAt?fmtTime(settings.closingAt).replace('T',' '):'未設定')}</div><div class="booking-dashboard-grid"><section class="panel booking-progress"><h2>進行状況</h2><ul>${step('受付設定',settings?.enabled?'予約枠同期済み':'未同期',!!settings?.enabled)}${step('希望提出',submitted+'名提出済み',submitted>0&&unanswered===0)}${step('自動配置',flexible?'配置画面で確認':'固定方式',false)}${step('確定・公開',confirmed+'コマ確定（公開状況は詳細へ）',false)}</ul></section><section class="panel booking-summary"><h2>予約状況（日別サマリー）</h2><p class="muted">残り枠／定員。APIが返す予約枠の値を表示します。配置完了率とは異なります。</p>${table}</section><section class="panel booking-quick"><h2>クイック操作</h2>${quick('settings','受付管理を開く',true)}${placementTabAvailable()?quick('placement','自動配置を開く'):''}${quick('students','生徒希望を確認')}${quick('capacity','空き枠を見る')}${quick('qr','QR管理を開く')}</section></div><div class="booking-bottom-grid"><section class="panel"><h2>講師の担当上限</h2><p>通常上限：講師1人あたり最大2名／コマ</p><p class="muted">手動配置の超過は公開前に確認します。</p>${quick('teachers','講師の勤務希望を見る')}</section><section class="panel"><h2>注意事項</h2><p class="muted">受付開始後は受付方式の変更が制限されます。希望日時方式の候補数は実際の受講コマ数とは異なります。公開前には最新の配置内容を確認してください。</p></section></div>`;
+}
+const provisionalStateLabels = {
+  current: '仮配置を更新しました',
+  waiting: '仮配置の更新待ち',
+  running: '仮配置を計算中',
+  stale: '入力が変更され、再計算が必要です',
+  failed: '仮配置の計算に失敗しました',
+  formal: '正式な配置に移行済み',
+  inactive: '仮配置の対象期間外',
+};
+
+function provisionalStatus() {
+  if (!canViewProvisional()) return '';
+  const refresh = b('refreshProvisional', '仮配置の状況を更新');
+  const view = provisionalReception;
+  if (!view) return `<section class="panel"><h2>仮配置の状況</h2><p role="status">状況を取得できませんでした。</p>${refresh}</section>`;
+  const current = view.provisional;
+  let metrics = '';
+  if (current) {
+    const { computedAtMs, summary, score, workload } = current;
+    const stats = [
+      ['希望コマ数', summary.desired],
+      ['仮配置済み', summary.assigned],
+      ['未配置', summary.missing],
+      ['通常担当の一致率', score.regularEvaluated
+        ? `${Math.round(100 * score.regularMatches / score.regularEvaluated)}%（${score.regularMatches}/${score.regularEvaluated}）`
+        : '未評価'],
+      ['追加の講師勤務日数（延べ）', workload.newTeacherDays],
+      ['講師の拘束時間の増分（分）', workload.extraSpanMinutes],
+      ['講師の空きコマの増減', workload.netGapPeriods],
+    ];
+    metrics = `<p class="muted">計算日時（日本時間） ${esc(fmtTime(computedAtMs).replace('T', ' '))}</p>
+      <dl class="booking-placement-metrics">${stats.map(([label, value]) =>
+        `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
+  }
+  return `<section class="panel"><h2>仮配置の状況</h2>
+    <p role="status">${esc(provisionalStateLabels[view.provisionalState])}</p>${metrics}${refresh}</section>`;
+}
+
+function provisionalPolicyForm() {
+  if (!canViewProvisional()) return '';
+  if (!provisionalReception) return provisionalStatus();
+  const { threshold, dynamicDemandControl } = provisionalReception;
+  const disabled = canEditProvisional() ? '' : 'disabled';
+  return `<section class="panel"><h2>動的受付の制御強度</h2>
+    <p>動的受付制御 ${dynamicDemandControl ? '有効' : '無効'}</p>
+    <p class="muted">設定値が高いほど、候補枠を追加開放するまでに必要な利用率が高くなります。</p>
+    <p>現在の追加開放基準 ${threshold ?? 85}%${threshold === null ? '（既定値）' : ''}</p>
+    <form id="provisionalPolicyForm">
+      <label class="field">追加開放基準（%）<input name="threshold" type="number" min="50" max="100" step="1"
+        value="${threshold ?? 85}" required ${disabled}></label>
+      <div class="actions"><button type="submit" class="primary" ${disabled}>基準を保存</button>
+        ${b('resetProvisionalPolicy', '設定を解除して85%に戻す', 'secondary', threshold === null ? 'disabled' : disabled)}
+        ${b('refreshProvisional', '設定を再読み込み')}</div>
+    </form></section>`;
+}
+
+function provisionalSlotControls(slot) {
+  if (!slot) return '';
+  const { id, override, assigned, reason, disabled } = slot;
+  const manualLabel = override === 'closed' ? '手動で受付停止中' : override === 'open' ? '手動で受付再開済み' :
+    provisionalReception.dynamicDemandControl ? '自動制御' : '自動制御なし';
+  const reasonLabel = disabled || (reason === 'closed' && override !== 'closed') ? '受付期間外・休講等' :
+    reason === 'capacity' ? '物理定員に到達' :
+    reason === 'balance' && override === null ? '動的受付停止中' : '';
+  const editable = canEditProvisional();
+  const button = (mode, label, blocked = false) =>
+    b(`provisionalSlot:${mode}:${id}`, label, 'secondary', editable && !blocked ? '' : 'disabled');
+  return `<p>${manualLabel}${reasonLabel ? ` ／ ${reasonLabel}` : ''}
+    ${assigned !== null ? ` ／ 仮配置 ${assigned}名` : ''}</p>
+    <div class="actions">
+      ${button('closed', '受付を停止', disabled || override === 'closed')}
+      ${button('open', '受付を再開', disabled || override === 'open')}
+      ${override !== null ? button('auto', '手動設定を解除') : ''}
+    </div>`;
+}
+
+function receptionWorkspace(){
+  const configured=settings?.bookingMode==='flexible'?'希望日時方式':'固定方式';
+  const opening=settings?.openingAt?fmtTime(settings.openingAt).replace('T',' '):'未設定';
+  const closing=settings?.closingAt?fmtTime(settings.closingAt).replace('T',' '):'未設定';
+  const timesValid=!!(settings?.openingAt&&settings?.closingAt&&Date.parse(settings.openingAt)<Date.parse(settings.closingAt));
+  return `<div class="booking-reception-grid">${setup()}<aside class="booking-reception-side"><section class="panel"><h2>保存済みの受付設定</h2><dl><div><dt>受付方式</dt><dd>${settings?esc(configured):'未設定'}</dd></div><div><dt>受付開始（日本時間）</dt><dd>${esc(opening)}</dd></div><div><dt>受付締切（日本時間）</dt><dd>${esc(closing)}</dd></div><div><dt>受付方式の変更</dt><dd>${receptionConfiguration?.editable===true&&placementQa&&['owner','admin'].includes(staffRole)?'変更可能':'変更不可'}</dd></div></dl></section><section class="panel"><h2>確認チェック</h2><p>${timesValid?'✓':'○'} 受付開始・締切の順序（保存済み）</p><p>${course?.periods?.length?'✓':'○'} 講習時間帯の登録</p><p>${settings?.enabled?'✓':'○'} 予約枠の同期状態</p><p class="muted">休校日などは保存・同期時に既存の処理で確認されます。</p></section><section class="panel"><h2>注意事項</h2><p class="muted">受付開始後は締切の延長のみ可能です。動的受付制御は希望日時方式の受付可能枠を調整する機能です。</p></section></aside></div>`;
+}
+function qrStudentDetail() {
+  const student = detail?.student;
+  if (!student) return "";
+  return '<section class="panel" id="studentDetail"><div class="row"><h2>' + esc(student.name) +
+    ' さんのQR管理</h2>' + b("closeDetail", "詳細を閉じる") + '</div><div class="actions">' +
+    b("getQr", "現在のQRを印刷") + b("issue", "初回QR発行") + b("reissue", "QRを再発行", "danger") +
+    '</div></section>';
+}
+function filteredStudents() {
+  return roster.filter(
     (r) => (filter === 'all' || status(r) === filter) && (!search || r.name.includes(search)),
   );
-  return `<section class="panel"><div class="row"><div><h2>生徒別の提出状況</h2><p class="muted">未回答と不参加は分けて表示。数字は「確定 / 希望」コマ数。</p></div>${b('printAll', '全生徒のQRを一括印刷', 'secondary')}</div><div class="toolbar"><label class="field">氏名検索<input id="search" type="search" placeholder="生徒名で検索" value="${esc(search)}"></label><label class="field">状況で絞り込み<select id="filter">${['all', '未回答', '提出済み', '一部確定', '確定済み', '不参加'].map((x) => `<option value="${x}" ${filter === x ? 'selected' : ''}>${x === 'all' ? 'すべて' : x}</option>`).join('')}</select></label></div><div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>生徒</th><th>状況</th><th>希望</th><th>確定</th><th>詳細</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${badge(status(r))}</td><td>${r.status === 'declined' ? '—' : r.wishes}</td><td>${r.status === 'declined' ? '—' : r.confirmed}</td><td>${b('student:' + r.id, '希望日時を見る', 'secondary')}</td></tr>`).join('') || '<tr><td colspan="5">対象の生徒はいません。</td></tr>'}</tbody></table></div></section>${detail ? studentDetail() : ''}`;
+}
+function listStudents() {
+  const rows = filteredStudents();
+  return `<section class="panel"><div class="row"><div><h2>${tab === 'qr' ? '生徒別QR管理' : '生徒別の提出状況'}</h2><p class="muted">${tab === 'qr' ? '対象生徒を選択してQR発行・再発行・印刷を行います。' : '未回答と不参加は分けて表示。数字は「確定 / 希望」コマ数。'}</p></div>${b('printAll', '全生徒のQRを一括印刷', 'secondary')}</div><div class="toolbar"><label class="field">氏名検索<input id="search" type="search" placeholder="生徒名で検索" value="${esc(search)}"></label><label class="field">状況で絞り込み<select id="filter">${['all', '未回答', '提出済み', '一部確定', '確定済み', '不参加'].map((x) => `<option value="${x}" ${filter === x ? 'selected' : ''}>${x === 'all' ? 'すべて' : x}</option>`).join('')}</select></label></div>${tab === 'qr' ? `<div class="noticebox" style="margin-top:14px"><strong>表示中の対象：${rows.length}名／全${roster.length}名</strong><p class="muted">氏名・提出状況で絞り込んだ生徒だけを印刷できます。未発行のQRは初回発行されます。発行済みのQRは再発行しません。</p>${b('printFiltered', '表示中の生徒のQRを一括印刷', 'primary', rows.length ? '' : 'disabled')}</div>` : ''}<div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>生徒</th><th>状況</th><th>希望</th><th>確定</th><th>詳細</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${badge(status(r))}</td><td>${r.status === 'declined' ? '—' : r.wishes}</td><td>${r.status === 'declined' ? '—' : r.confirmed}</td><td>${b('student:' + r.id, tab === 'qr' ? 'QR管理を開く' : '希望日時を見る', 'secondary')}</td></tr>`).join('') || '<tr><td colspan="5">対象の生徒はいません。</td></tr>'}</tbody></table></div></section>${detail ? (tab === 'qr' ? qrStudentDetail() : studentDetail()) : ''}`;
 }
 function listDates() {
   return `<section class="panel"><h2>日時ごとの希望状況</h2><p class="muted">各コマに希望している生徒名と確定状況を表示します。</p>${datesSummary()}</section>`;
@@ -482,7 +695,19 @@ function datesSummary() {
     .join('');
 }
 function capacity() {
-  return `<section class="panel"><h2>日時別の定員・残り枠</h2><p class="muted">定員と残り枠は閲覧専用です。既存の確保枠を変更せず、個別人数の設定は使用できません。</p>${demand.map((x) => `<div class="noticebox"><strong>${esc(dateText(x.date))} ${esc(x.start)}〜${esc(x.end)}</strong><p>残り ${esc(x.remaining)}／${esc(x.capacity)}枠 ${x.overbooked ? '（要調整）' : ''} ${x.disabled ? '（休講）' : ''}</p></div>`).join('')}</section>`;
+  const provisionalBySlot = new Map((canViewProvisional() ? provisionalReception?.slots || [] : [])
+    .map((slot) => [slot.id, slot]));
+  const provisionalTools = canViewProvisional()
+    ? `<p class="muted">手動で停止・再開したコマは自動制御の対象から外れます。再開時も物理定員・休講条件が適用されます。</p>
+      ${b('refreshProvisional', '受付状況を再読み込み')}
+      ${provisionalReception ? '' : '<p role="status">動的受付の状況を取得できませんでした。</p>'}`
+    : '';
+  return `<section class="panel"><h2>日時別の定員・残り枠</h2>
+    <p class="muted">残り枠には物理定員に基づく数を表示します。</p>${provisionalTools}
+    ${demand.map((slot) => `<div class="noticebox"><strong>${esc(dateText(slot.date))} ${esc(slot.start)}〜${esc(slot.end)}</strong>
+      <p>残り ${esc(slot.remaining)}／${esc(slot.capacity)}枠 ${slot.overbooked ? '（要調整）' : ''} ${slot.disabled ? '（休講）' : ''}</p>
+      ${provisionalSlotControls(provisionalBySlot.get(slot.id))}
+    </div>`).join('')}</section>`;
 }
 function teacherLimits() {
   return `<section class="panel"><h2>講師の勤務希望と担当上限</h2><p class="muted">講師1人最大2人。人数はここでは変更できません。既存の制限がある場合は管理担当者へ確認してください。</p>${teachers.map((t) => `<div class="noticebox"><strong>${esc(t.name)}</strong><p>勤務希望 ${esc(t.slots.length)}コマ</p></div>`).join('')}</section>`;
@@ -579,6 +804,7 @@ function adminEdit() {
 }
 function render() {
   if (!authorized) return;
+  if(tab==='placement'&&!placementTabAvailable())tab='dashboard';
   if (!courses.length) {
     $('app').innerHTML =
       '<h2>講習が登録されていません</h2><p class="muted">先に講習期間管理で講習を登録してください。</p>';
@@ -587,22 +813,44 @@ function render() {
   $('app').outerHTML =
     '<div id="app">' +
     controls() +
-    (tab === 'students'
-      ? listStudents()
+    (tab === 'dashboard'
+      ? dashboard() + provisionalStatus()
+      : tab === 'placement'
+        ? (placementTabAvailable() ? provisionalStatus() : '<section class="panel">この講習では自動配置を利用できません。</section>')
+      : tab === 'students' || tab === 'qr'
+        ? listStudents()
       : tab === 'dates'
         ? listDates()
         : tab === 'capacity'
           ? capacity()
           : tab === 'teachers'
             ? teacherLimits()
-            : setup()) +
-    (tab === 'students' && studentId && ['published', 'unpublished'].includes(editorMode)
+            : receptionWorkspace() + provisionalPolicyForm()) +
+    ((tab === 'students' || tab === 'dashboard') && studentId && ['published', 'unpublished'].includes(editorMode)
       ? editPublished(editorKey)
-      : tab === 'students' && studentId && editorMode === 'admin'
+      : (tab === 'students' || tab === 'dashboard') && studentId && editorMode === 'admin'
         ? adminEdit()
         : '') +
     '</div>';
   wire();
+  if(placementQa&&settings?.bookingMode==='flexible'&&placementCapabilities?.placementApiEnabled===true&&['placement','students'].includes(tab)){
+    if(!campusController){const c=courseId,epoch=authEpoch;campusController=createCampusController({api,courseId:c,isCurrent:()=>authorized&&authEpoch===epoch&&courseId===c});}
+    const panel=mountCampusPreference($('app'),{access:{isQa:placementQa,capabilities:placementCapabilities,role:staffRole},
+      controller:campusController,guarded,roster,slots:demand,blocked:busy||transport.hasPending(),
+      onSaved:async()=>{placementController=null;await reloadCourse();}});
+    if(panel)$('app').append(panel);
+  }
+  if (placementQa && settings?.bookingMode==='flexible' && placementCapabilities?.placementApiEnabled===true && tab==='placement') {
+    if (!placementController) {
+      const c=courseId, epoch=authEpoch;
+      placementController=createPlacementWorkspace({api,courseId:c,isCurrent:()=>authorized && epoch===authEpoch && courseId===c,
+        canPublish:()=>epoch===authEpoch&&canPublishPlacement(c)});
+    }
+    const panel=mountPlacementWorkspace($('app'),{access:{isQa:placementQa,capabilities:placementCapabilities,role:staffRole},
+      controller:placementController,guarded,course,roster,teachers,slots:demand,blocked:busy||transport.hasPending(),
+      onPublished:async()=>{campusController=null;await reloadCourse();}});
+    if(panel) $('app').append(panel);
+  }
 }
 let editorMode = '',
   editorKey = '';
@@ -761,17 +1009,22 @@ async function qrAction(action) {
   );
   if (result && epoch === authEpoch) printAll([result]);
 }
-async function bulkPrint() {
+async function bulkPrint(rows = roster, label = '全生徒のQRを取得') {
   const epoch = authEpoch;
+  const targetCourseId = courseId;
+  const ids = [...new Set(rows.map((row) => row.id))];
+  if (!ids.length) return;
+  closePrintWindow();
   clearPrintPreparation();
-  const items = await guarded('全生徒のQRを取得', async () => {
+  const items = await guarded(label, async () => {
     const all = [];
-    for (const r of roster) {
+    for (const id of ids) {
+      if (epoch !== authEpoch || !authorized || targetCourseId !== courseId) return null;
       try {
-        all.push(await api('getQr', { studentId: r.id }));
+        all.push(await api('getQr', { courseId: targetCourseId, studentId: id }));
       } catch (e) {
         if (String(e?.code || '').replace(/^functions\//, '') !== 'not-found') throw e;
-        all.push(await api('issue', { studentId: r.id }));
+        all.push(await api('issue', { courseId: targetCourseId, studentId: id }));
       }
     }
     return all.map(preparePrintItem);
@@ -780,8 +1033,28 @@ async function bulkPrint() {
 }
 async function runAction(a) {
   if (!canInteract()) return;
+  if (a === 'refreshProvisional' && canViewProvisional()) {
+    await guarded('仮配置状況の取得', refreshProvisionalReception);
+    return;
+  }
+  if (a === 'resetProvisionalPolicy' && tab === 'settings' && provisionalReception?.threshold !== null) {
+    await changeProvisionalReception(provisionalReceptionPolicy, { threshold: null }, '制御強度の解除');
+    return;
+  }
+  if (a.startsWith('provisionalSlot:') && tab === 'capacity' && provisionalReception) {
+    const [, mode, slotId] = a.split(':');
+    const override = mode === 'auto' ? null : mode;
+    const slot = provisionalReception.slots.find((entry) => entry.id === slotId);
+    if (slot && validReceptionOverride(override) && slot.override !== override &&
+        (!slot.disabled || override === null)) {
+      const label = override === 'closed' ? 'コマの受付停止' : override === 'open' ? 'コマの受付再開' : 'コマの手動設定解除';
+      await changeProvisionalReception(provisionalReceptionSlot, { slotId, override }, label);
+    }
+    return;
+  }
   if (a.startsWith('tab:')) {
     tab = a.slice(4);
+    if(tab==='placement'&&!placementTabAvailable())tab='dashboard';
     editorMode = '';
     render();
     return;
@@ -800,6 +1073,16 @@ async function runAction(a) {
   if (a === 'printAll') {
     await bulkPrint();
     return;
+  }
+  if (a === 'printFiltered' && tab === 'qr') {
+    const rows = filteredStudents();
+    if (!rows.length) return;
+    return confirmAction(
+      '表示中の生徒のQRを印刷しますか？',
+      rows.length + '名分を準備します。未発行のQRは初回発行し、発行済みのQRは変更しません。',
+      () => bulkPrint(rows, '表示中の生徒のQRを取得'),
+      { yesLabel: '印刷準備', yesClass: 'primary' },
+    );
   }
   if (a === 'issue') {
     await qrAction('issue');
@@ -991,15 +1274,22 @@ function wire() {
       $('search')?.setSelectionRange(search.length, search.length);
     });
   const setup = $('setupForm');
-  if (setup)
+  if (setup) {
+    const mode = setup.elements.namedItem('bookingMode');
+    const dynamic = setup.elements.namedItem('dynamicDemandControl');
+    mode?.addEventListener('change', () => { dynamic.disabled = mode.value !== 'flexible'; });
     setup.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!canInteract() || !setup.isConnected) return;
-      const form = new FormData(setup),
-        openingAt = isoJst(form.get('openingAt')),
-        closingAt = isoJst(form.get('closingAt'));
+      const form = new FormData(setup);
+      const fields = receptionConfigureFields({
+        openingAt: isoJst(form.get('openingAt')),
+        closingAt: isoJst(form.get('closingAt')),
+        bookingMode: form.get('bookingMode'),
+        dynamicDemandControl: form.has('dynamicDemandControl'),
+      }, settings, receptionConfiguration);
       const result = await guarded('予約受付設定と枠同期', async () => {
-        await api('configure', { openingAt, closingAt });
+        await api('configure', fields);
         const synced = await api('syncSlots');
         await reloadCourse();
         return synced;
@@ -1010,6 +1300,18 @@ function wire() {
           true,
         );
     });
+  }
+  const policy = $('provisionalPolicyForm');
+  if (policy) {
+    policy.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (!canInteract() || !policy.isConnected || !canEditProvisional()) return;
+      const threshold = policy.elements.namedItem('threshold').valueAsNumber;
+      if (validReceptionThreshold(threshold)) {
+        void changeProvisionalReception(provisionalReceptionPolicy, { threshold }, '制御強度の保存');
+      }
+    });
+  }
   const edit = $('adminEditForm');
   if (edit)
     edit.addEventListener('submit', async (e) => {
@@ -1207,6 +1509,7 @@ onAuthStateChanged(auth, async (user) => {
       $('app').innerHTML = '<h2>管理者のみ利用できます</h2><p class="muted">アクセス権限がありません。</p>';
       return;
     }
+    staffRole=sn.data().role;
     authorized = true;
     await load();
   } catch (e) {

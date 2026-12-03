@@ -180,3 +180,35 @@
     min-height: 14px;
   }
 }
+
+/* UI-1: teacher eligibility; retain native controls and all three modes. */
+#teacherSubjectPanel { grid-column: 1 / -1; min-width: 0; }
+#teacherSubjectPanel #subjectSettingsForm:not([hidden]) { display: grid; gap: 14px; }
+#teacherSubjectPanel #subjectSettingsForm[hidden],
+#teacherSubjectPanel #subjectChoices[hidden] { display: none; }
+#teacherSubjectPanel #subjectProfileStatus { margin: 0; color: #58667f; font-size: 13px; }
+#teacherSubjectPanel #subjectStatus { margin: 0; overflow-wrap: anywhere; }
+#teacherSubjectPanel #subjectStatus:empty { display: none; }
+#teacherSubjectPanel #subjectChoices:not([hidden]) {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+  min-width: 0; margin: 0; padding: 14px; border: 1px solid #dce3ef;
+  border-radius: 12px; background: #f8faff;
+}
+#teacherSubjectPanel #subjectChoices legend { padding: 0 6px; font-size: 13px; font-weight: 750; color: #354669; }
+#teacherSubjectPanel #subjectChoices label:has(input[type="checkbox"]) {
+  display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 46px;
+  padding: 8px 12px; border: 1px solid #d6e1f0; border-radius: 10px;
+  background: #fff; font-size: 14px; color: #354669; overflow-wrap: anywhere;
+}
+#teacherSubjectPanel #subjectChoices label:has(input:checked) { background: #e9f1ff; border-color: #96b6fa; color: #2346a1; }
+#teacherSubjectPanel #subjectChoices input[type="checkbox"] {
+  appearance: auto; width: 20px; min-width: 20px; height: 20px; min-height: 20px;
+  padding: 0; margin: 0; flex: 0 0 20px; accent-color: #4f63e9;
+}
+#teacherSubjectPanel #subjectChoices label:has(textarea) { grid-column: 1 / -1; }
+#teacherSubjectPanel #subjectChoices textarea { width: 100%; min-height: 84px; box-sizing: border-box; }
+#teacherSubjectPanel #subjectSettingsForm > button { justify-self: start; min-height: 44px; }
+@media (max-width: 480px) {
+  #teacherSubjectPanel #subjectChoices:not([hidden]) { grid-template-columns: minmax(0, 1fr); padding: 10px; }
+  #teacherSubjectPanel #subjectSettingsForm > button { width: 100%; }
+}

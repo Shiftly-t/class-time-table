@@ -33,6 +33,7 @@ import {
   upcomingVisits,
 } from './timetable.js';
 import {
+  canConfirmPlacementReset,
   createSeasonalAuthorityClient,
   describeSeasonalOperationFailure,
 } from './seasonal-authority-client.js?v=prod-ranking-20261126-a';
@@ -96,11 +97,16 @@ if (bookingAppCheckSiteKey && !bookingAppCheckSiteKey.startsWith('REPLACE_')) {
   });
 }
 const functions = getFunctions(fbApp, functionsRegion);
+const bookingAdminCallable = httpsCallable(functions, callableNames.bookingAdmin);
 const bookingEditorTransport = createBookingTransport({
-  call: httpsCallable(functions, callableNames.bookingAdmin),
+  call: bookingAdminCallable,
   getSession: () => state.user?.uid,
 });
 const bookingEditorCall = (fields) => bookingEditorTransport.call(fields);
+const teacherSubjectTransport = createBookingTransport({
+  call: bookingAdminCallable,
+  getSession: () => state.user?.uid,
+});
 const normalAuthorityCall = httpsCallable(functions, callableNames.normalAuthority);
 const normalAuthority = createNormalAuthorityClient({
   enabled: normalAuthorityApiEnabled,
@@ -1328,7 +1334,7 @@ function openBookingFrame() {
   if (host.firstElementChild) return;
   const frame = document.createElement('iframe');
   frame.title = '講習予約管理';
-  frame.src = './course-booking-admin.html?embedded=1&v=prod-ui-20261124-qr-editor-v2';
+  frame.src = './course-booking-admin.html?embedded=1&v=qa-booking-layout-02';
   host.append(frame);
 }
 function canLeaveBookingFrame() {
@@ -1390,14 +1396,14 @@ function nav(page) {
     regularEditor.reset();
   }
   if (teacherWorkPage?.isBusy()) {
-    showMessage('勤務曜日の保存が完了するまで画面を移動できません。');
+    showMessage('講師設定の処理が完了するまで画面を移動できません。');
     return;
   }
   if (
     state.page === 'teacherManagement' &&
     page !== 'teacherManagement' &&
     teacherWorkPage?.hasChanges() &&
-    !confirm('未保存の講師勤務曜日を破棄して移動しますか？')
+    !confirm('未保存の講師設定を破棄して移動しますか？（送信結果未確認の操作は保持されます）')
   )
     return;
   const scrollChanged = workspaceScroll.page !== page;
@@ -3782,7 +3788,8 @@ function withdrawalBlockerText(blockers) {
 }
 
 function withdrawalPlanText(plan) {
-  if (!plan.canApply) return withdrawalBlockerText(plan.blockers || []);
+  const reset = canConfirmPlacementReset(plan);
+  if (!plan.canApply && !reset) return withdrawalBlockerText(plan.blockers || []);
 
   const c = plan.cleanup;
   if (!c) return '過去の授業を保持し、新規予約と毎週の新規授業を停止してQRを失効します。';
@@ -3797,6 +3804,16 @@ function withdrawalPlanText(plan) {
     '・担当講師への通知',
     '過去の授業履歴と生徒情報は保持します。',
     '在籍生徒一覧から非表示になります。',
+    ...(reset ? [
+      '現在の共通リビジョン ' + plan.revision,
+      '以下の未公開配置を破棄します。対象外の生徒を含む比較案・配置行と下書きの固定設定が失われます。退塾後、配置を作り直してください。',
+      ...plan.placementReset.records.map((v) =>
+        v.courseId + '（入力リビジョン ' + v.sourceRevision + '） ' +
+        (v.kind === 'draft'
+          ? '下書きリビジョン ' + v.draftRevision + '、' + v.rows + '行、固定 ' + v.locked + '件、定員警告 ' + v.warnings + '件'
+          : '比較案 ' + v.plans + '件、計 ' + v.rows + '行'),
+      ),
+    ] : []),
   ].join(String.fromCharCode(10, 10));
 }
 let pendingWithdrawal = null;
@@ -3805,6 +3822,7 @@ $('withdrawStudent').addEventListener('click', async () => {
   const studentId = $('studentId').value;
   pendingWithdrawal = null;
   $('confirmWithdrawal').disabled = true;
+  $('revokeStudentQr').disabled = true;
   showDialog('withdrawalDialog');
   const current = dialogOperationGuard('studentDialog', 'withdrawalDialog');
   $('withdrawalSummary').style.whiteSpace = 'pre-line';
@@ -3812,11 +3830,15 @@ $('withdrawStudent').addEventListener('click', async () => {
   try {
     const plan = await commands.planWithdrawal(studentId);
     if (!current()) return;
-    pendingWithdrawal = { studentId, plan, actorUid: state.user.uid, epoch: authGeneration };
+    const confirmPlacementReset = canConfirmPlacementReset(plan);
+    pendingWithdrawal = { studentId, plan, confirmPlacementReset, actorUid: state.user.uid, epoch: authGeneration };
     $('withdrawalSummary').textContent = withdrawalPlanText(plan);
-    $('confirmWithdrawal').disabled = plan.canApply !== true;
+    $('confirmWithdrawal').textContent = confirmPlacementReset ? '未公開配置の破棄を確認して退塾する' : '退塾として保存する';
+    $('confirmWithdrawal').disabled = plan.canApply !== true && !confirmPlacementReset;
   } catch (e) {
     if (current()) $('withdrawalSummary').textContent = e.userMessage || e.message;
+  } finally {
+    if (current()) $('revokeStudentQr').disabled = false;
   }
 });
 $('confirmWithdrawal').addEventListener('click', async () => {
@@ -3831,6 +3853,7 @@ $('confirmWithdrawal').addEventListener('click', async () => {
     return;
   const current = dialogOperationGuard('studentDialog', 'withdrawalDialog');
   $('confirmWithdrawal').disabled = true;
+  $('revokeStudentQr').disabled = true;
   try {
     await commands.withdrawStudent(request);
     if (!current()) return;
@@ -3840,6 +3863,23 @@ $('confirmWithdrawal').addEventListener('click', async () => {
     showMessage.success('退塾として保存しました。過去の授業は保持し、QRを失効しました。');
   } catch (e) {
     if (current()) trapError(e, '退塾の保存を確認できません。再送せず送信結果を確認してください');
+  }
+});
+$('revokeStudentQr').addEventListener('click', async () => {
+  if (!isAdmin() || !$('withdrawalDialog').open) return;
+  const current = dialogOperationGuard('studentDialog', 'withdrawalDialog');
+  const studentId = $('studentId').value;
+  if (!window.confirm('この生徒の予約用QRコードと再提出許可をすべて失効します。続けますか？')) return;
+  $('revokeStudentQr').disabled = true;
+  $('confirmWithdrawal').disabled = true;
+  pendingWithdrawal = null;
+  try {
+    await commands.revokeStudentQr(studentId);
+    if (!current()) return;
+    closeDialog('withdrawalDialog');
+    showMessage.success('予約用QRコードと再提出許可を失効しました。');
+  } catch (e) {
+    if (current()) trapError(e, 'QR失効の結果を確認できません。再送せず送信結果を確認してください');
   }
 });
 // Irreversible deletion is available only through the reviewed management procedure.
@@ -6698,6 +6738,7 @@ teacherWorkPage = installTeacherWorkPage({
   todayKey,
   CLASS_PERIODS,
   featureEnabled: teacherWorkFeatureEnabled,
+  subjectTransport: teacherSubjectTransport,
   normalAuthority: normalEditorCommands,
 });
 regularEditor = installNormalEditor({

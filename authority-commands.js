@@ -18,5 +18,6 @@ export function createAuthorityCommands({ normal, seasonal }) {
     saveCalendar: (args) => invoke(seasonal, 'saveCalendar', args),
     planWithdrawal: (studentId) => invoke(seasonal, 'planWithdrawal', studentId),
     withdrawStudent: (args) => invoke(seasonal, 'withdrawStudent', args),
+    revokeStudentQr: (studentId) => invoke(seasonal, 'revokeStudentQr', studentId),
   });
 }

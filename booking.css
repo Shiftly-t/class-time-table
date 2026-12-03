@@ -723,3 +723,143 @@ td button {
     width: min(85mm, 100%) !important;
   }
 }
+
+/* Published flexible schedules: date and consecutive count, individual time for each period. */
+.published-schedule {display:grid;gap:12px;margin:12px 0;min-width:0;}
+.published-schedule-calendar {grid-template-columns:repeat(auto-fit,minmax(min(285px,100%),1fr));align-items:start;}
+.published-day {border:1px solid #dfe5f1;border-radius:12px;overflow:hidden;background:#fff;min-width:0;}
+.published-day-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:12px;background:#eef2fb;color:#35496b;}
+.published-day-heading span {font-size:13px;font-weight:700;}
+.published-group {padding:10px 12px;}
+.published-group+.published-group {border-top:1px solid #e8edf7;}
+.published-group-heading {font-size:13px;font-weight:800;color:#35496b;margin-bottom:6px;}
+.published-group ul {padding:0;margin:0;list-style:none;}
+.published-group li {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:7px;padding:9px 0;}
+.published-group li+li {border-top:1px solid #e8edf7;}
+.published-period {font-size:12px;color:#65758e;}
+.published-time {font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.published-subject {font-size:13px;overflow-wrap:anywhere;max-width:8em;}
+@media(max-width:360px){.published-group li {grid-template-columns:auto minmax(0,1fr);} .published-subject {grid-column:2;max-width:none;}}
+
+.published-cancellation-notice {border:1px solid #ecd0a5;background:#fff8ed;border-radius:12px;padding:14px;margin:16px 0;color:#704917;overflow-wrap:anywhere;}
+.published-cancellation-notice h3 {margin:0 0 8px;font-size:16px;}
+.published-cancelled-label {font-size:12px;font-weight:700;color:#9c4d24;}
+
+/* Flexible application: submission is successful, schedule publication is pending. */
+.flexible-pending-notice,.flexible-qr-notice {border:1px solid #d8e2f3;border-radius:12px;background:#f1f5fc;padding:16px;margin:14px 0;overflow-wrap:anywhere;color:#263b60;}
+.flexible-pending-notice h2 {font-size:clamp(17px,3.8vw,21px);line-height:1.5;margin:0 0 10px;}
+.flexible-pending-notice p,.flexible-qr-notice p {line-height:1.8;margin:0;}
+.flexible-pending-notice p+p {margin-top:8px;}
+.flexible-qr-notice {background:#fff;border-color:#dfe5f1;}
+.flexible-qr-notice h3 {margin:0 0 6px;font-size:15px;}
+
+/* First response confirmation: explicit consent, safe default focus, narrow-screen layout. */
+.final-response-confirmation {width:min(460px,calc(100% - 32px));max-height:85dvh;overflow:auto;padding:24px;border:0;border-radius:16px;box-sizing:border-box;overflow-wrap:anywhere;}
+.final-response-confirmation p {line-height:1.8;}
+.final-response-confirmation .final-response-question {font-weight:700;}
+.final-response-confirmation .actions {display:flex;gap:10px;flex-wrap:wrap;}
+.final-response-confirmation .actions button {flex:1 1 140px;min-height:48px;}
+
+.campus-preference{min-width:0;max-width:100%;}
+.campus-preference .slot input{width:20px;min-height:20px;flex:none;}
+.campus-preference .actions{flex-wrap:wrap;}
+.campus-preference .actions select{min-width:0;max-width:100%;}
+
+.flexible-resubmission-notice{border:1px solid #c4ded1;border-radius:12px;padding:16px;margin:14px 0;background:#f0f8f4;color:#23573e;overflow-wrap:anywhere;}.flexible-resubmission-notice h3{margin:0 0 8px;}.campus-grant{margin:14px 0;min-width:0;}.campus-grant input{max-width:100%;min-width:0;}
+
+/* UI-2/4/5: scoped layout only; preserve states, validation and submit handlers. */
+#setupForm, #setupForm .booking-setup-dates, #setupForm .field,
+#placementWorkspace, .campus-preference, .placement-publication-review { min-width: 0; }
+#setupForm .field input:not([type="checkbox"]), #setupForm .field select,
+#setupForm .field textarea { box-sizing: border-box; min-width: 0; max-width: 100%; }
+#setupForm .booking-setup-dates input[type="datetime-local"] { display: block; width: 100%; font-size: 16px; }
+#setupForm .reception-options { align-items: end; gap: 12px; }
+#setupForm .reception-options .field { margin: 8px 0; }
+#setupForm .reception-toggle > span { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 9px 12px; border: 1px solid #dce4f0; border-radius: 10px; box-sizing: border-box; }
+#setupForm .reception-toggle input[type="checkbox"],
+#placementWorkspace input[type="checkbox"], .campus-preference input[type="checkbox"] {
+  appearance: auto; width: 20px; min-width: 20px; height: 20px; min-height: 20px;
+  padding: 0; margin: 0; flex: 0 0 20px; accent-color: #5265e7;
+}
+#setupForm .reception-toggle:has(input:disabled) { color: #6d7b92; }
+#placementWorkspace details, .placement-publication-review details { border: 1px solid #dce4f0; border-radius: 12px; padding: 12px; margin: 12px 0; min-width: 0; }
+#placementWorkspace summary { cursor: pointer; font-weight: 750; color: #354669; padding: 5px 0; overflow-wrap: anywhere; }
+#placementWorkspace .placement-student-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; margin: 12px 0; }
+#placementWorkspace .placement-student-picker label,
+#placementWorkspace label:has(input[type="checkbox"]) { display: flex; gap: 9px; align-items: center; min-height: 44px; min-width: 0; padding: 7px 10px; box-sizing: border-box; overflow-wrap: anywhere; }
+#placementWorkspace .placement-student-picker label { border: 1px solid #dce4f0; border-radius: 10px; background: #f8faff; }
+#placementWorkspace .placement-student-picker label:has(input:checked) { background: #edf2ff; border-color: #96a5f2; }
+#placementWorkspace .placement-review-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px; margin: 12px 0; }
+#placementWorkspace .placement-review-metrics > div { display: grid; gap: 5px; padding: 12px; background: #f5f7fb; border: 1px solid #e2e8f2; border-radius: 10px; }
+#placementWorkspace .placement-review-metrics strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+#placementWorkspace .placement-publication-review { padding: clamp(12px, 2vw, 20px); box-sizing: border-box; }
+#placementWorkspace > button, #placementWorkspace details > button, #placementWorkspace .placement-publication-review > button { margin: 5px 6px 5px 0; max-width: 100%; }
+#placementWorkspace details > select, .campus-preference select, .campus-grant input { max-width: 100%; box-sizing: border-box; }
+.campus-preference label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.field:has(> #desiredCount) { border: 1px solid #d8e2f3; padding: 14px; border-radius: 12px; background: #f1f5fc; }
+#desiredCount { max-width: 180px; font-size: 16px; font-variant-numeric: tabular-nums; box-sizing: border-box; }
+.flexible-pending-notice, .flexible-qr-notice, .flexible-resubmission-notice, .published-group { box-sizing: border-box; min-width: 0; }
+@media (max-width: 600px) {
+  #setupForm .reception-options { grid-template-columns: minmax(0, 1fr); }
+  #placementWorkspace > button, #placementWorkspace details > button, #placementWorkspace .placement-publication-review > button { width: 100%; margin-right: 0; }
+  #desiredCount { max-width: 100%; }
+}
+
+
+/* Seasonal booking desktop/tablet workspace; scoped to the staff page only. */
+.booking-admin-redesign .main{width:100%;max-width:1680px;padding:18px clamp(12px,2vw,30px) 36px}
+html.booking-embedded .booking-admin-redesign .main{padding:0 4px 24px}
+.booking-admin-redesign #app{display:grid;gap:12px;min-width:0}
+.booking-admin-redesign #app .panel{padding:16px;border-radius:13px;min-width:0}
+.booking-admin-redesign #app .panel+.panel{margin-top:0}
+.booking-admin-redesign #app h2{font-size:17px;line-height:1.4;margin:0 0 8px}
+.booking-admin-redesign .page-title{margin:0 0 10px}
+.booking-admin-redesign .page-title h1{font-size:23px;margin:0 0 4px}
+.booking-admin-redesign .page-title .eyebrow{display:none}
+.booking-admin-redesign .booking-course-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,32%);gap:14px;align-items:center}
+.booking-admin-redesign .booking-course-info{display:flex;gap:12px;align-items:center;min-width:0}
+.booking-admin-redesign .booking-course-symbol{display:grid;place-items:center;background:#edf0ff;color:#4f63e9;width:48px;height:48px;border-radius:12px;flex:none;font-size:25px}
+.booking-admin-redesign .booking-course-info h2{font-size:21px!important;margin:3px 0!important;overflow-wrap:anywhere}
+.booking-admin-redesign .booking-course-info p{margin:4px 0 0}
+.booking-admin-redesign .booking-course-choice{min-width:0}
+.booking-admin-redesign .booking-section-nav{background:#fff;padding:6px;border:1px solid #e2e8f2;border-radius:13px}
+.booking-admin-redesign .booking-nav-buttons{display:flex;gap:6px;flex-wrap:wrap}
+.booking-admin-redesign .booking-nav-buttons button{flex:1 0 auto;padding:9px 11px;min-height:44px;font-size:13px;white-space:nowrap}
+.booking-admin-redesign .booking-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1fr) minmax(0,1.35fr);gap:10px}
+.booking-admin-redesign .booking-kpi{display:flex;flex-direction:column;gap:5px;background:#f8faff}
+.booking-admin-redesign .booking-kpi-warn{background:#fffbf3}
+.booking-admin-redesign .booking-kpi small{font-weight:750;color:#586783}
+.booking-admin-redesign .booking-kpi strong{font-size:clamp(17px,1.55vw,25px);color:#18243c;overflow-wrap:anywhere}
+.booking-admin-redesign .booking-dashboard-grid{display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,2.3fr) minmax(180px,1fr);gap:12px;align-items:start}
+.booking-admin-redesign .booking-progress ul{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:15px}
+.booking-admin-redesign .booking-progress li{display:flex;align-items:flex-start;gap:8px}
+.booking-admin-redesign .booking-step-dot{border:1px solid #dce3ef;border-radius:50%;width:24px;height:24px;display:grid;place-items:center;flex:none;color:#64748b}
+.booking-admin-redesign .booking-step-dot.is-done{background:#e1f5e8;color:#167c43;border-color:#c8e9d3}
+.booking-admin-redesign .booking-progress small{display:block;color:#64748b;margin-top:3px;font-size:12px}
+.booking-admin-redesign .booking-summary-table table{min-width:0;font-size:12px}
+.booking-admin-redesign .booking-summary-table th,.booking-admin-redesign .booking-summary-table td{padding:9px 7px;white-space:nowrap}
+.booking-admin-redesign .booking-quick{display:grid;gap:8px}
+.booking-admin-redesign .booking-quick button{width:100%;text-align:left}
+.booking-admin-redesign .booking-bottom-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.booking-admin-redesign .booking-reception-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(240px,1fr);gap:12px;align-items:start}
+.booking-admin-redesign .booking-reception-side{display:grid;gap:12px}
+.booking-admin-redesign .booking-reception-side dl{margin:0;display:grid;gap:12px}
+.booking-admin-redesign .booking-reception-side dt{font-size:12px;color:#64748b}
+.booking-admin-redesign .booking-reception-side dd{margin:2px 0 0;font-weight:700;overflow-wrap:anywhere}
+.booking-admin-redesign .booking-setup-dates{grid-template-columns:repeat(2,minmax(0,1fr))}
+.booking-admin-redesign .booking-reception-grid .noticebox{padding:12px}
+.booking-admin-redesign .booking-placement-grid{display:grid;grid-template-columns:minmax(160px,.8fr) minmax(0,2.5fr) minmax(180px,1fr);gap:12px;align-items:start;margin-top:12px}
+.booking-admin-redesign .booking-placement-side{display:grid;gap:10px;min-width:0}
+.booking-admin-redesign .booking-placement-main{min-width:0}
+.booking-admin-redesign .booking-unplaced{max-height:480px;overflow:auto;list-style:none;padding:0;margin:8px 0}
+.booking-admin-redesign .booking-unplaced li{border:1px solid #e2e8f2;border-radius:8px;margin:6px 0;padding:9px;overflow-wrap:anywhere}
+.booking-admin-redesign .booking-unplaced small{display:block;color:#64748b}
+.booking-admin-redesign .booking-placement-metrics{display:grid;gap:8px}
+.booking-admin-redesign .booking-placement-metrics>div{background:#f2f5fd;border-radius:8px;padding:10px;display:grid;gap:3px}
+.booking-admin-redesign .booking-placement-metrics strong{font-size:20px;color:#18243c}
+.booking-admin-redesign .booking-placement-metrics dd{margin:0;font-size:20px;font-weight:700;color:#18243c}
+.booking-admin-redesign #placementWorkspace>.placement-publication-review{margin-top:14px}
+.booking-admin-redesign .booking-placement-main .editor-grid-wrap{max-width:100%;overflow:auto}
+@media(max-width:1150px){.booking-admin-redesign .booking-dashboard-grid{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}.booking-admin-redesign .booking-quick{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr))}.booking-admin-redesign .booking-quick h2{grid-column:1/-1}.booking-admin-redesign .booking-placement-grid{grid-template-columns:minmax(170px,1fr) minmax(0,3fr)}.booking-admin-redesign .booking-placement-side:last-child{grid-column:1/-1}.booking-admin-redesign .booking-placement-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:900px){.booking-admin-redesign .booking-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.booking-admin-redesign .booking-reception-grid{grid-template-columns:minmax(0,1fr)}.booking-admin-redesign .booking-reception-side{grid-template-columns:repeat(2,minmax(0,1fr))}.booking-admin-redesign .booking-course-head{grid-template-columns:minmax(0,1fr)}.booking-admin-redesign .booking-dashboard-grid{grid-template-columns:minmax(0,1fr)}.booking-admin-redesign .booking-placement-grid{grid-template-columns:minmax(0,1fr)}.booking-admin-redesign .booking-unplaced{max-height:180px}.booking-admin-redesign .booking-quick{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.booking-admin-redesign .booking-kpis,.booking-admin-redesign .booking-bottom-grid,.booking-admin-redesign .booking-reception-side,.booking-admin-redesign .booking-setup-dates{grid-template-columns:1fr 1fr}.booking-admin-redesign .booking-nav-buttons button{flex:1 1 40%}}

@@ -57,7 +57,7 @@ async function seedQrPrint(page, server, svg = validArt) {
     },
     { url: fixtureUrl, art: svg },
   );
-  await page.getByRole('heading', { name: '生徒別の提出状況' }).waitFor();
+  await page.locator('.booking-kpis').waitFor();
 }
 
 async function openPreview(page) {
@@ -83,6 +83,52 @@ async function qrPrint(browser, server) {
   const { page, close } = await openPage(browser, server, { viewport: { width: 1200, height: 900 } });
   try {
     await seedQrPrint(page, server);
+    const menu = page.getByRole('navigation', { name: '講習予約メニュー' });
+    await page.locator('.booking-kpis').waitFor();
+    const kpis = page.locator('.booking-kpis .booking-kpi');
+    assert.match(await kpis.filter({ hasText: '申込人数' }).textContent(), /0名.*対象 2名/);
+    assert.match(await kpis.filter({ hasText: '未回答' }).textContent(), /2名/);
+    assert.equal(await page.locator('[data-act="tab:placement"]').count(), 0, 'fixed-mode course has no placement tab');
+    assert.equal(await menu.locator('[data-act="tab:dashboard"]').getAttribute('aria-current'), 'page');
+    for (const viewport of [{ width: 390, height: 844 }, { width: 820, height: 1180 }, { width: 1200, height: 900 }]) {
+      await page.setViewportSize(viewport);
+      for (const [tab, heading] of [
+        ['qr', '生徒別QR管理'],
+        ['settings', '予約受付の設定'],
+        ['dates', '日時ごとの希望状況'],
+        ['capacity', '日時別の定員・残り枠'],
+        ['teachers', '講師の勤務希望と担当上限'],
+        ['students', '生徒別の提出状況'],
+        ['dashboard', '進行状況'],
+      ]) {
+        await menu.locator('[data-act="tab:' + tab + '"]').click();
+        await page.getByRole('heading', { name: heading, exact: true }).waitFor();
+        assert.equal(await menu.locator('[data-act="tab:' + tab + '"]').getAttribute('aria-current'), 'page');
+      }
+    }
+    await menu.locator('[data-act="tab:qr"]').click();
+    await page.locator('[data-act="student:student-a"]').click();
+    await page.getByRole('heading', { name: '試験生徒 <A> さんのQR管理' }).waitFor();
+    assert.equal(await page.locator('[data-act="getQr"]').count(), 1);
+    assert.equal(await page.locator('[data-act="adminEdit"]').count(), 0);
+    await page.locator('[data-act="closeDetail"]').click();
+    const filteredPrint = page.locator('[data-act="printFiltered"]');
+    await page.locator('#search').fill('存在しない氏名');
+    assert.equal(await filteredPrint.isDisabled(), true);
+    await page.locator('#search').fill('<A>');
+    assert.equal(await filteredPrint.isEnabled(), true);
+    await filteredPrint.click();
+    await page.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    assert.equal(await page.locator('#printRoot > *').count(), 0);
+    await filteredPrint.click();
+    await page.getByRole('button', { name: '印刷準備', exact: true }).click();
+    await page.locator('#printReady').waitFor();
+    assert.equal(await page.locator('#printRoot svg').count(), 1);
+    assert.equal(await page.locator('.printitem .studentname').textContent(), '試験生徒 <A> さん');
+    await page.locator('#printDiscard').click();
+    await page.locator('#search').fill('');
+    await menu.locator('[data-act="tab:qr"]').click();
+    await page.getByRole('heading', { name: '生徒別QR管理' }).waitFor();
     await page.locator('[data-act="printAll"]').click();
     await page.locator('#printReady').waitFor();
     const preparedArt = page.locator('#printRoot svg');

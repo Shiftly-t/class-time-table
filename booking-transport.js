@@ -1,3 +1,7 @@
+import { readPublicPreference } from './booking-public-response.js';
+import { placementRead, placementMutationResult, placementPublishBlocked } from './placement-workspace-contract.js';
+import { provisionalReceptionView, provisionalReceptionMutationResult } from './provisional-reception-contract.js';
+
 // Shared booking RPC safety. Never persist QR credentials or blindly resend an
 // uncertain mutation: legacy endpoints may ignore requestId entirely.
 const READS = new Set([
@@ -5,6 +9,8 @@ const READS = new Set([
   'inspectRestoreJob',
   'planBatchedRestore',
   'view',
+  'preferenceView',
+  'teacherSubjectView',
   'courses',
   'getSettings',
   'slots',
@@ -23,6 +29,7 @@ const READS = new Set([
   'listSnapshots',
   'verifyIntegrity',
   'planWithdrawal',
+  provisionalReceptionView,
 ]);
 const definite = new Set([
   'invalid-argument',
@@ -35,10 +42,67 @@ const definite = new Set([
   'resource-exhausted',
 ]);
 const blocked = (message) => Object.assign(Error(message), { code: 'booking/result-unconfirmed' });
+export function receptionConfigureFields({ openingAt, closingAt, bookingMode, dynamicDemandControl }, settings, configuration) {
+  const dates = { openingAt, closingAt };
+  if (configuration?.editable !== true || bookingMode == null) return dates;
+  const dynamic = bookingMode === 'flexible' && dynamicDemandControl === true;
+  if (bookingMode === (settings?.bookingMode ?? 'fixed') && dynamic === (settings?.dynamicDemandControl ?? false))
+    return dates;
+  return { ...dates, bookingMode, dynamicDemandControl: dynamic, expectedSourceRevision: configuration.revision };
+}
 // A resolved callable alone does not prove that its expected mutation completed.
 // Keep both the deployed booking contract and the migrated seasonal contract.
-const confirmedMutation = (response) => {
+const confirmedMutation = (response, request) => {
   const d = response?.data;
+  const placement = placementMutationResult(d,request);
+  if (placement !== undefined) return placement;
+  const reception = provisionalReceptionMutationResult(d, request);
+  if (reception !== undefined) return reception;
+  if (request.action === 'configure' && Object.hasOwn(request, 'expectedSourceRevision')) {
+    const saved = d?.receptionConfiguration;
+    if (![request.openingAt, request.closingAt].every(value => Number.isFinite(Date.parse(value)))) return false;
+    return d?.ok === true && saved?.courseId === request.courseId &&
+      saved.revision === request.expectedSourceRevision + 1 && saved.bookingMode === request.bookingMode &&
+      saved.dynamicDemandControl === request.dynamicDemandControl &&
+      saved.openingAt === new Date(request.openingAt).toISOString() &&
+      saved.closingAt === new Date(request.closingAt).toISOString();
+  }
+  if (request.action === 'teacherSubjectSave') {
+    const canonical = (setting) => {
+      if (!setting || !['all','custom','none'].includes(setting.mode) ||
+          !Array.isArray(setting.subjects) || setting.subjects.length > 50)
+        throw Error('Invalid subject setting');
+      const subjects = [...new Set(setting.subjects.map(value => {
+        if (typeof value !== 'string' || value.length > 80) throw Error('Invalid subject');
+        const text = value.normalize('NFKC').trim().replace(/\s+/gu, ' ');
+        if (!text || text.length > 80 || /[\x00-\x1f\x7f]/u.test(text)) throw Error('Invalid subject');
+        return ['数学','算数','数学・算数','算数・数学'].includes(text) ? '数学・算数' : text;
+      }))].sort();
+      if ((setting.mode === 'custom') !== (subjects.length > 0)) throw Error('Invalid subject list');
+      return {mode:setting.mode,subjects};
+    };
+    try {
+      return d?.ok === true && d.teacherUid === request.teacherUid &&
+        d.revision === request.expectedRevision + 1 && d.configured === true &&
+        JSON.stringify(canonical(d.setting)) === JSON.stringify(canonical(request.setting));
+    } catch {
+      return false;
+    }
+  }
+  if (['preferenceSubmit', 'preferenceChange', 'preferenceDecline'].includes(request.action)) {
+    try {
+      const p = readPublicPreference(d, request.courseId);
+      const declined = request.action === 'preferenceDecline';
+      const expected = declined ? [] : [...request.candidateSlotIds].sort();
+      return p.revision === request.expectedRevision + 1 &&
+        p.status === (declined ? 'declined' : 'submitted') &&
+        p.desiredCount === (declined ? 0 : request.desiredCount) &&
+        p.remarks === (request.remarks || '').trim() &&
+        JSON.stringify([...p.candidateSlotIds].sort()) === JSON.stringify(expected);
+    } catch {
+      return false;
+    }
+  }
   if (d?.protocolVersion === 3)
     return (
       d.ok !== false &&
@@ -49,8 +113,8 @@ const confirmedMutation = (response) => {
     );
   return d?.ok === true;
 };
-export const bookingMutation = (action) => !READS.has(action);
-export function createBookingTransport({ call, getSession, newRequestId = () => crypto.randomUUID() }) {
+export const bookingMutation = (action) => !READS.has(action) && !placementRead(action);
+export function createBookingTransport({ call, getSession, newRequestId = () => crypto.randomUUID(), canPublish = () => false }) {
   let session = null,
     generation = 0,
     pending = null,
@@ -85,6 +149,8 @@ export function createBookingTransport({ call, getSession, newRequestId = () => 
     async call(fields) {
       const epoch = sync(),
         mutation = bookingMutation(fields.action);
+      if (placementPublishBlocked(fields.action,fields.action==='placementPublishCandidate'&&canPublish(fields)===true))
+        throw Object.assign(Error('講習の新方式の公開処理はまだ有効化されていません。'), { code: 'booking/unsupported-operation' });
       if (['setTeacherLimit', 'setCapacity'].includes(fields.action))
         throw Object.assign(
           Error('個別定員の変更は廃止しました。講習の勤務希望と予約停止設定で調整してください。'),
@@ -103,7 +169,7 @@ export function createBookingTransport({ call, getSession, newRequestId = () => 
         const response = await call(operation?.body || fields);
         check(epoch);
         if (operation) {
-          if (!confirmedMutation(response))
+          if (!confirmedMutation(response, operation.body))
             throw blocked(
               '保存結果を確認できません。「送信結果を確認」を使い、同じ処理を繰り返さないでください。',
             );

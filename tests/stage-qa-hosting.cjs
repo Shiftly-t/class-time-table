@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { spawnSync, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -83,6 +84,26 @@ test('QA staging copies the selected commit and replaces only the environment bo
   });
   assert.deepEqual(fs.readFileSync(path.join(publicDir, 'app.js')), source);
   assert.notEqual(run().status, 0, 'Existing output directories cannot be overwritten');
+});
+
+test('QA staging includes the fixed-commit placement and parent booking modules', (t) => {
+  const { out, run } = stagingFixture(t);
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  const { files } = JSON.parse(fs.readFileSync(path.join(out, 'qa-build.json'), 'utf8'));
+  for (const name of [
+    'course-booking.js', 'course-booking-admin.js', 'booking-transport.js',
+    'booking-public-response.js', 'published-lesson-groups.js', 'campus-preference-ui.js',
+    'placement-workspace-contract.js', 'placement-workspace-ui.js',
+    'placement-timetable-preview.js', 'placement-timetable-preview.css',
+  ]) {
+    const source = execFileSync('git', ['show', baseline + ':' + name], {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    assert.deepEqual(fs.readFileSync(path.join(out, 'public', name)), source, name);
+    assert.equal(files[name], createHash('sha256').update(source).digest('hex'), name);
+  }
 });
 
 test('a non-QA Firebase configuration is rejected before output is generated', (t) => {

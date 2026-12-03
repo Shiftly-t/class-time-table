@@ -221,6 +221,55 @@ for (const browserName of browsers) {
         });
       }
 
+      await suite.test('teacher subject settings live within existing teacher management', async () => {
+        const {page,close}=await openPage(browser,server,{viewport:{width:820,height:1180}});
+        try {
+          await openApplication(page);
+          await page.evaluate(async url=>{
+            const {fixture}=await import(url);
+            let enabled=false;
+            let p={teacherUid:'teacher',revision:0,configured:false,setting:{mode:'all',subjects:[]}};
+            window.enableSubjectFixture=()=>{enabled=true};
+            fixture.handleCallable('bookingAdminApi',d=>{
+              if(d.action==='capabilities') return {teacherSubjectSettingsEnabled:enabled};
+              if(d.teacherUid!=='teacher'||!enabled) throw Error('invalid subject scope');
+              if(d.action==='teacherSubjectView'&&!d.requestId) return p;
+              if(d.action==='teacherSubjectSave'&&d.requestId&&d.expectedRevision===p.revision){
+                p={teacherUid:'teacher',revision:p.revision+1,configured:true,setting:d.setting};
+                return {ok:true,...p};
+              }
+              throw Error('invalid subject request');
+            });
+          },fixtureUrl);
+          await logIn(page,'admin');
+          await page.locator('#navTeacherManagement').click();
+          const panel=page.locator('#teacherManagementPage #teacherSubjectPanel');
+          await panel.getByRole('heading',{name:'各講師の担当可能科目'}).waitFor();
+          await panel.locator('#subjectTeacherSelect').selectOption('teacher');
+          await panel.locator('#subjectLoad').click();
+          await panel.getByText(/設定APIはまだ有効になっていません/).waitFor();
+          assert.equal(await panel.locator('#subjectSettingsForm').isVisible(),false);
+          await page.evaluate(()=>window.enableSubjectFixture());
+          await panel.locator('#subjectLoad').click();
+          await panel.getByText('未設定（初期状態）',{exact:true}).waitFor();
+          await panel.locator('[name=subjectMode]').selectOption('custom');
+          await panel.locator('[name=basicSubject][value="数学・算数"]').check();
+          await panel.locator('[name=extraSubjects]').fill('物理');
+          await panel.getByRole('button',{name:'担当可能科目を保存'}).click();
+          await panel.getByText('担当可能科目を保存しました。',{exact:true}).waitFor();
+          assert.equal(await panel.locator('[name=extraSubjects]').inputValue(),'物理');
+          await panel.locator('[name=subjectMode]').selectOption('none');
+          await panel.getByRole('button',{name:'担当可能科目を保存'}).click();
+          await page.waitForFunction(async url=>(await import(url)).fixture.callLog.filter(x=>x.request.action==='teacherSubjectSave').length===2,fixtureUrl);
+          await panel.getByText('担当可能科目を保存しました。',{exact:true}).waitFor();
+          assert.equal(await panel.locator('#subjectChoices').isVisible(),false);
+          assert.equal(await page.locator('#workTeacher').isVisible(),true);
+          await assertFits(page,820);
+          await logOut(page);
+          assert.equal(await panel.locator('#subjectSettingsForm').isVisible(),false);
+        }finally{await close();}
+      });
+
       await suite.test('normal timetable staging, touch, save, capacity and conflict', async () => {
         const { context, page, close } = await openPage(browser, server, {
           viewport: { width: 1024, height: 1366 },
