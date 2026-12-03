@@ -857,6 +857,7 @@ html.booking-embedded .booking-admin-redesign .main{padding:0 4px 24px}
 .booking-admin-redesign .booking-placement-metrics{display:grid;gap:8px}
 .booking-admin-redesign .booking-placement-metrics>div{background:#f2f5fd;border-radius:8px;padding:10px;display:grid;gap:3px}
 .booking-admin-redesign .booking-placement-metrics strong{font-size:20px;color:#18243c}
+.booking-admin-redesign .booking-placement-metrics dd{margin:0;font-size:20px;font-weight:700;color:#18243c}
 .booking-admin-redesign #placementWorkspace>.placement-publication-review{margin-top:14px}
 .booking-admin-redesign .booking-placement-main .editor-grid-wrap{max-width:100%;overflow:auto}
 @media(max-width:1150px){.booking-admin-redesign .booking-dashboard-grid{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}.booking-admin-redesign .booking-quick{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr))}.booking-admin-redesign .booking-quick h2{grid-column:1/-1}.booking-admin-redesign .booking-placement-grid{grid-template-columns:minmax(170px,1fr) minmax(0,3fr)}.booking-admin-redesign .booking-placement-side:last-child{grid-column:1/-1}.booking-admin-redesign .booking-placement-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}

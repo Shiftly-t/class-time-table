@@ -1,5 +1,6 @@
 import { readPublicPreference } from './booking-public-response.js';
 import { placementRead, placementMutationResult, placementPublishBlocked } from './placement-workspace-contract.js';
+import { provisionalReceptionView, provisionalReceptionMutationResult } from './provisional-reception-contract.js';
 
 // Shared booking RPC safety. Never persist QR credentials or blindly resend an
 // uncertain mutation: legacy endpoints may ignore requestId entirely.
@@ -28,6 +29,7 @@ const READS = new Set([
   'listSnapshots',
   'verifyIntegrity',
   'planWithdrawal',
+  provisionalReceptionView,
 ]);
 const definite = new Set([
   'invalid-argument',
@@ -54,6 +56,8 @@ const confirmedMutation = (response, request) => {
   const d = response?.data;
   const placement = placementMutationResult(d,request);
   if (placement !== undefined) return placement;
+  const reception = provisionalReceptionMutationResult(d, request);
+  if (reception !== undefined) return reception;
   if (request.action === 'configure' && Object.hasOwn(request, 'expectedSourceRevision')) {
     const saved = d?.receptionConfiguration;
     if (![request.openingAt, request.closingAt].every(value => Number.isFinite(Date.parse(value)))) return false;

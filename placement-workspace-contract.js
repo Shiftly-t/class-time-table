@@ -3,9 +3,10 @@ const reads = new Set([
   'placementInputCandidate', 'placementDraftViewCandidate',
   'placementPreviewCandidate', 'placementConfirmPreviewCandidate',
   'placementStateCandidate', 'placementComparisonViewCandidate', 'placementPreferenceViewCandidate',
+  'placementProvisionalViewCandidate',
 ]);
 const drafts = new Set(['placementSelectCandidate','placementEditCandidate',
-  'placementLocksCandidate','placementReoptimizeCandidate','placementRebindCandidate']);
+  'placementLocksCandidate','placementReoptimizeCandidate','placementRebindCandidate','placementAdoptProvisionalCandidate']);
 const hex = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
 const nat = x => Number.isSafeInteger(x) && x >= 0;
 export const placementRead = action => reads.has(action);
@@ -86,6 +87,10 @@ export function placementMutationResult(d,q) {
       d.plans.every(p=>hex(p?.planId)) && new Set(d.plans.map(p=>p.planId)).size===d.plans.length;
   }
   const expected=q.expectedDraftRevision+1;
+  if (a==='placementAdoptProvisionalCandidate')
+    return q.expectedDraftRevision===0 && hex(q.expectedProvisionalId) &&
+      d.status==='OFFLINE_DRAFT_STAGED' && d.courseId===q.courseId && d.draftRevision===expected &&
+      d.adoptedProvisionalId===q.expectedProvisionalId;
   if (a==='placementRebindCandidate')
     return d.status==='OFFLINE_DRAFT_REBOUND' && d.courseId===q.courseId && d.draftRevision===expected;
   return d.status==='OFFLINE_DRAFT_STAGED' && nat(d.draftRevision) &&

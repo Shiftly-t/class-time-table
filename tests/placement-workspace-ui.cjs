@@ -59,3 +59,46 @@ test('disabled workspace does not access DOM',async()=>{
  const {mountPlacementWorkspace:f}=await load();
  assert.equal(f(null,{access:{isQa:true,role:'admin',capabilities:{protocolVersion:2,placementApiEnabled:false}}}),null);
 });
+test('profile comparison shows three choices only with validated workload and recommendation',async()=>{
+ const {validateComparisonView}=await load();
+ const plans=['student','balanced','efficiency'].map((profile,index)=>({
+  ...detail.plans[0],profile,planId:String(index).repeat(64),score:{studentDays:1},
+  workload:{profile,teacherCount:1,newTeacherDays:0,extraSpanMinutes:0,netSinglePeriodTeacherDays:-1,netGapPeriods:-1},
+ }));
+ const profiled={...detail,plans,recommendedPlanId:plans[1].planId};
+ assert.equal(validateComparisonView(profiled,state(2,comp())),profiled);
+ assert.throws(()=>validateComparisonView({...profiled,recommendedPlanId:h},state(2,comp())));
+ assert.throws(()=>validateComparisonView({...profiled,plans:plans.slice(0,2)},state(2,comp())));
+ assert.throws(()=>validateComparisonView({...profiled,plans:[...plans.slice(0,2),{...plans[2],workload:{...plans[2].workload,teacherCount:-1}}]},state(2,comp())));
+});
+test('adoption binds the server result and source revision before loading the draft',async()=>{
+ const {createPlacementWorkspace,validateWorkspaceState}=await load();
+ const provisional={id:p,sourceRevision:1,computedAtMs:24};
+ const pending={...state(),provisional};
+ assert.throws(()=>validateWorkspaceState({...pending,sourceRevision:2},c));
+ const draft={state:'draft',revision:1,sourceRevision:2,revisionMatches:true};
+ let adopted=false;
+ const w=createPlacementWorkspace({courseId:c,isCurrent:()=>true,api:async(action,fields)=>{
+  if(action==='placementAdoptProvisionalCandidate'){
+   assert.deepEqual(fields,{courseId:c,expectedSourceRevision:1,expectedDraftRevision:0,expectedProvisionalId:p});
+   adopted=true;
+  } else if(action==='placementProvisionalViewCandidate'){
+   assert.deepEqual(fields,{courseId:c,expectedSourceRevision:1,expectedProvisionalId:p});
+   return {status:'OFFLINE_PROVISIONAL_VIEW',published:false,courseId:c,sourceRevision:1,provisionalId:p,summary,rows:[row]};
+  } else if(action==='placementInputCandidate'){
+   return {sourceRevision:2,raw:{courseId:c,students:[]}};
+  } else if(action==='placementDraftViewCandidate'){
+   return {status:'OFFLINE_DRAFT_VIEW',published:false,courseId:c,sourceRevision:2,draftRevision:1,rows:[row],fixed:[],manualLocks:[],summary,warnings:[]};
+  } else return adopted?state(2,null,draft):pending;
+ }});
+ await w.refresh();
+ await assert.rejects(w.adoptProvisional(h));
+ assert.equal(adopted,false);
+ await assert.rejects(w.previewProvisional(h));
+ await w.previewProvisional(p);
+ assert.deepEqual(w.view.provisionalDetail.rows,[row]);
+ await w.adoptProvisional(p);
+ assert.equal(w.view.state.draft.revision,1);
+ assert.equal(w.view.provisionalDetail,undefined);
+ await assert.rejects(w.adoptProvisional(p));
+});

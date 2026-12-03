@@ -6,6 +6,7 @@ const hex = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
 const id = s => typeof s === 'string' && /^[\w-]{1,150}$/.test(s);
 const ensure = v => { if (!v) throw Error('配置データの形式またはリビジョンが一致しません。再読み込みしてください。'); };
 const summaryOk = s => s && ['desired','assigned','missing'].every(k=>nat(s[k])) && s.desired===s.assigned+s.missing;
+const profileLabels = Object.freeze({student:'生徒優先',balanced:'バランス型',efficiency:'勤務効率優先'});
 const rowOk = (r,c) => r && id(r.studentId) && id(r.teacherUid) &&
   typeof r.slotId==='string' && r.slotId.startsWith(c+'__') &&
   /^\d{4}-\d{2}-\d{2}__(?:[0-9]|1[01])$/.test(r.slotId.slice(c.length+2)) &&
@@ -38,6 +39,10 @@ export function validateWorkspaceState(s,c) {
     nat(d.sourceRevision) && d.sourceRevision<=s.sourceRevision && d.revisionMatches===(d.sourceRevision===s.sourceRevision)));
   ensure(p===null || (p && d===null && hex(p.comparisonId) && nat(p.sourceRevision) &&
     p.sourceRevision<=s.sourceRevision && p.revisionMatches===(p.sourceRevision===s.sourceRevision)));
+  if (Object.hasOwn(s,'provisional')) {
+    const v=s.provisional;
+    ensure(d===null && hex(v?.id) && v.sourceRevision===s.sourceRevision && nat(v.computedAtMs));
+  }
   return s;
 }
 export function validateComparisonView(v,s) {
@@ -46,6 +51,15 @@ export function validateComparisonView(v,s) {
     Array.isArray(v.plans) && v.plans.length>0 && v.plans.length<=5 &&
     v.plans.every(p=>hex(p?.planId) && summaryOk(p.summary) && rowsOk(p.rows,s.courseId) &&
     p.rows.length===p.summary.assigned) && new Set(v.plans.map(p=>p.planId)).size===v.plans.length);
+  if (v.plans.some(p=>Object.hasOwn(p,'profile'))) {
+    ensure(v.plans.length===3 && new Set(v.plans.map(p=>p.profile)).size===3 &&
+      v.plans.some(p=>p.planId===v.recommendedPlanId) && v.plans.every(p=>{
+        const w=p.workload;
+        return Object.hasOwn(profileLabels,p.profile) && w?.profile===p.profile &&
+          nat(p.score?.studentDays) && nat(w.teacherCount) && nat(w.newTeacherDays) && nat(w.extraSpanMinutes) &&
+          Number.isSafeInteger(w.netSinglePeriodTeacherDays) && Number.isSafeInteger(w.netGapPeriods);
+      }));
+  }
   return v;
 }
 export function validateDraftView(v,s) {
@@ -53,6 +67,12 @@ export function validateDraftView(v,s) {
     v.sourceRevision===s.sourceRevision && v.draftRevision===s.draft?.revision &&
     summaryOk(v.summary) && rowsOk(v.rows,s.courseId) && v.rows.length===v.summary.assigned &&
     rowsOk(v.fixed,s.courseId) && rowsOk(v.manualLocks,s.courseId) && Array.isArray(v.warnings));
+  return v;
+}
+export function validateProvisionalView(v,s) {
+  ensure(v?.status==='OFFLINE_PROVISIONAL_VIEW' && v.published===false && s.draft===null &&
+    v.courseId===s.courseId && v.sourceRevision===s.sourceRevision && v.provisionalId===s.provisional?.id &&
+    summaryOk(v.summary) && rowsOk(v.rows,s.courseId) && v.rows.length>0 && v.rows.length===v.summary.assigned);
   return v;
 }
 // Preview and confirmation are read-only. Neither may be treated as a publication receipt.
@@ -177,6 +197,25 @@ export function createPlacementWorkspace({api,courseId,isCurrent,canPublish=()=>
         view.detail?.plans?.some(p=>p.planId===planId));
       return mutate('placementSelectCandidate',{expectedSourceRevision:s.sourceRevision,expectedDraftRevision:0,
         comparisonId:s.comparison.comparisonId,planId});
+    },
+    async adoptProvisional(expectedProvisionalId){
+      const s=view?.state;
+      ensure(s && !s.draft && hex(expectedProvisionalId) && s.provisional?.id===expectedProvisionalId);
+      return mutate('placementAdoptProvisionalCandidate',{expectedSourceRevision:s.sourceRevision,
+        expectedDraftRevision:0,expectedProvisionalId});
+    },
+    async previewProvisional(expectedProvisionalId){
+      live();
+      const source=view,s=source?.state;
+      ensure(s && !s.draft && hex(expectedProvisionalId) && s.provisional?.id===expectedProvisionalId);
+      delete source.provisionalDetail;
+      const result=validateProvisionalView(await api('placementProvisionalViewCandidate',{
+        courseId,expectedSourceRevision:s.sourceRevision,expectedProvisionalId,
+      }),s);
+      live();
+      ensure(view===source);
+      source.provisionalDetail=result;
+      return result;
     }
   };
 }
@@ -324,6 +363,20 @@ export function mountPlacementWorkspace(root,{access,controller,guarded,course,r
     review.append(publish);panel.append(review);
     return panel;
   }
+  if (access.capabilities?.provisionalReceptionEnabled===true && s.provisional) {
+    actions('仮配置の時間割を表示',()=>controller.previewProvisional(s.provisional.id));
+    if (view.provisionalDetail) {
+      const preview=element(doc,'section',undefined,'panel');
+      preview.append(element(doc,'h3','最新の仮配置'),element(doc,'p',totals(view.provisionalDetail)));
+      showTimetable(preview,view.provisionalDetail.rows,s.provisional.id);
+      showRows(preview,view.provisionalDetail.rows);
+      panel.append(preview);
+    }
+    actions('最新の仮配置を下書きに採用',()=>{
+      if(!doc.defaultView.confirm('最新の仮配置を編集できる下書きとして保存します。保護者にはまだ公開されません。保存しますか？'))return;
+      return controller.adoptProvisional(s.provisional.id);
+    });
+  }
   actions(s.comparison?'配置案を再作成する':'自動配置案を作成する',()=>{
     if(s.comparison&&!doc.defaultView.confirm('講習 '+s.courseId+' の比較案と配置行をすべて置き換えます。共通リビジョン '+s.sourceRevision+'、比較案の入力リビジョン '+s.comparison.sourceRevision+'。続けますか？'))return;
     return controller.compare(s.comparison?.comparisonId);
@@ -333,8 +386,15 @@ export function mountPlacementWorkspace(root,{access,controller,guarded,course,r
     add('h3','配置案の比較');
     d.plans.forEach((p,i)=>{
       const card=element(doc,'section',undefined,'panel');
-      card.append(element(doc,'h3','案 '+(i+1)+(i===0?'（推奨）':'')),element(doc,'p',totals(p)),element(doc,'p',rate(p),'muted'));
-      showTimetable(card,p.rows,p.planId);showRows(card,p.rows);actions('案 '+(i+1)+' を下書きに採用',()=>controller.select(p.planId),card);panel.append(card);
+      const title=profileLabels[p.profile] || '案 '+(i+1);
+      const recommended=d.recommendedPlanId?p.planId===d.recommendedPlanId:i===0;
+      card.append(element(doc,'h3',title+(recommended?'（推奨）':'')),element(doc,'p',totals(p)),element(doc,'p',rate(p),'muted'));
+      if (p.workload) {
+        const w=p.workload;
+        card.append(element(doc,'p','生徒の延べ通塾日数 '+p.score.studentDays+'日 ・ 担当講師 '+w.teacherCount+'人'),
+          element(doc,'p','通常授業などを含む勤務への影響：講師の延べ勤務日数 '+w.newTeacherDays+'日増、1コマ勤務 '+w.netSinglePeriodTeacherDays+'日増減、空き '+w.netGapPeriods+'コマ増減、拘束時間 '+w.extraSpanMinutes+'分増','muted'));
+      }
+      showTimetable(card,p.rows,p.planId);showRows(card,p.rows);actions(title+' を下書きに採用',()=>controller.select(p.planId),card);panel.append(card);
     });
   }
   return panel;

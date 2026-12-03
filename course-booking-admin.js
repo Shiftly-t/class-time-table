@@ -11,6 +11,15 @@ import { createBookingTransport, receptionConfigureFields } from './booking-tran
 import { createPlacementWorkspace, mountPlacementWorkspace } from './placement-workspace-ui.js?v=qa-booking-layout-02';
 import { placementPublicationAvailable } from './placement-workspace-contract.js';
 import { createCampusController,mountCampusPreference } from './campus-preference-ui.js';
+import {
+  provisionalReceptionAvailable,
+  provisionalReceptionPolicy,
+  provisionalReceptionSlot,
+  provisionalReceptionView,
+  validProvisionalReceptionView,
+  validReceptionOverride,
+  validReceptionThreshold,
+} from './provisional-reception-contract.js';
 import * as config from './config.js';
 import { firebaseTargetForPage } from './firebase-target.js';
 import { bookingAppCheckSiteKey } from './booking-config.js';
@@ -56,11 +65,16 @@ let authEpoch = 0,
   cancelConfirmation = null;
 let printWindow = null;
 let placementController=null, campusController=null, placementCapabilities=null, staffRole=null;
+let provisionalReception = null;
 const placementQa = location.origin==='https://shiftly-t-test.web.app' &&
   document.documentElement.dataset.shiftlyEnvironment==='qa' && firebaseConfig.projectId==='shiftly-t-test' &&
   databaseId==='shiftly-qa-v1' && callableNames.bookingAdmin==='qaBookingAdminApi';
 const canPublishPlacement=c=>authorized&&courseId===c&&settings?.bookingMode==='flexible'&&
   placementPublicationAvailable({isQa:placementQa,role:staffRole,capabilities:placementCapabilities});
+const canViewProvisional = () => authorized && settings?.bookingMode === 'flexible' &&
+  provisionalReceptionAvailable({ isQa: placementQa, role: staffRole, capabilities: placementCapabilities });
+const canEditProvisional = () => canViewProvisional() &&
+  provisionalReception?.editable === true && !transport.hasPending();
 const transport = createBookingTransport({
   call,
   getSession: () => (authorized ? 'staff:' + authEpoch : null),
@@ -81,6 +95,7 @@ function clearPrivateState() {
   document.getElementById('bookingResultCheck')?.remove();
   authorized = false;
   staffRole=null; placementController=null; campusController=null; placementCapabilities=null;
+  provisionalReception = null;
   courses = [];
   courseId = '';
   settings = null;
@@ -244,6 +259,7 @@ const readActionLabels = {
   teachers: '講師情報の取得',
   detail: '生徒詳細の取得',
   getQr: 'QRコードの取得',
+  [provisionalReceptionView]: '仮配置状況の取得',
 };
 
 function diagnosticCode(error) {
@@ -340,6 +356,8 @@ function validReadResponse(action, data, fields) {
       return Array.isArray(data?.teachers);
     case 'detail':
       return isRecord(data?.student) && (data.student.id == null || data.student.id === fields.studentId);
+    case provisionalReceptionView:
+      return validProvisionalReceptionView(data, fields.courseId);
     default:
       return true;
   }
@@ -408,6 +426,34 @@ function b(action, label, cls = 'secondary', props = '') {
 function badge(text) {
   return `<span class="badge ${text === '不参加' ? 'gray' : text === '確定済み' ? 'ok' : text === '一部確定' ? 'warn' : text === '未回答' ? 'bad' : ''}">${esc(text)}</span>`;
 }
+async function refreshProvisionalReception() {
+  provisionalReception = null;
+  if (!canViewProvisional()) return;
+  const target = courseId;
+  const epoch = authEpoch;
+  const view = await api(provisionalReceptionView, { courseId: target });
+  if (epoch === authEpoch && courseId === target && canViewProvisional()) provisionalReception = view;
+}
+
+async function changeProvisionalReception(action, fields, label) {
+  if (!canEditProvisional()) return;
+  const target = courseId;
+  const epoch = authEpoch;
+  const expectedSourceRevision = provisionalReception.sourceRevision;
+  await guarded(label, async () => {
+    try {
+      await api(action, { courseId: target, expectedSourceRevision, ...fields });
+    } catch (error) {
+      if (epoch === authEpoch && courseId === target) provisionalReception = null;
+      throw error;
+    }
+    if (epoch === authEpoch && courseId === target) {
+      placementController = null;
+      await refreshProvisionalReception();
+    }
+  });
+}
+
 async function reloadCourse(nextCourseId = courseId, nextStudentId = studentId) {
   if (!nextCourseId) return;
   const epoch = authEpoch;
@@ -443,6 +489,7 @@ async function reloadCourse(nextCourseId = courseId, nextStudentId = studentId) 
   teachers = nextTeacherRows;
   studentId = selectedStudentId;
   detail = nextDetail;
+  provisionalReception = null;
   if(placementQa && settings?.bookingMode==='flexible') {
     placementCapabilities=null;
     try {
@@ -450,6 +497,12 @@ async function reloadCourse(nextCourseId = courseId, nextStudentId = studentId) 
       if(epoch===authEpoch && authorized && courseId===nextCourseId) placementCapabilities=caps;
     } catch { if(epoch===authEpoch && courseId===nextCourseId) placementCapabilities=null; }
   } else {placementCapabilities=null;placementController=null;campusController=null;}
+  // The optional placement read must not prevent use of existing booking screens.
+  try {
+    await refreshProvisionalReception();
+  } catch {
+    // The placement panel offers a fresh read when the view is unavailable.
+  }
 }
 async function load() {
   const epoch = authEpoch;
@@ -525,6 +578,82 @@ function dashboard() {
   const quick=(key,label,primary=false)=>b('tab:'+key,label,primary?'primary':'secondary');
   return `<div class="booking-kpis">${kpi('申込人数',submitted+'名','対象 '+roster.length+'名')}${kpi('未回答',unanswered+'名','不参加 '+(counts.get('不参加')||0)+'名','booking-kpi-warn')}${kpi('確定済み',confirmed+'コマ','確定授業の合計')}${kpi('受付方式',settings?(flexible?'希望日時方式':'固定方式'):'未設定')}${kpi('受付締切',settings?.closingAt?fmtTime(settings.closingAt).replace('T',' '):'未設定')}</div><div class="booking-dashboard-grid"><section class="panel booking-progress"><h2>進行状況</h2><ul>${step('受付設定',settings?.enabled?'予約枠同期済み':'未同期',!!settings?.enabled)}${step('希望提出',submitted+'名提出済み',submitted>0&&unanswered===0)}${step('自動配置',flexible?'配置画面で確認':'固定方式',false)}${step('確定・公開',confirmed+'コマ確定（公開状況は詳細へ）',false)}</ul></section><section class="panel booking-summary"><h2>予約状況（日別サマリー）</h2><p class="muted">残り枠／定員。APIが返す予約枠の値を表示します。配置完了率とは異なります。</p>${table}</section><section class="panel booking-quick"><h2>クイック操作</h2>${quick('settings','受付管理を開く',true)}${placementTabAvailable()?quick('placement','自動配置を開く'):''}${quick('students','生徒希望を確認')}${quick('capacity','空き枠を見る')}${quick('qr','QR管理を開く')}</section></div><div class="booking-bottom-grid"><section class="panel"><h2>講師の担当上限</h2><p>通常上限：講師1人あたり最大2名／コマ</p><p class="muted">手動配置の超過は公開前に確認します。</p>${quick('teachers','講師の勤務希望を見る')}</section><section class="panel"><h2>注意事項</h2><p class="muted">受付開始後は受付方式の変更が制限されます。希望日時方式の候補数は実際の受講コマ数とは異なります。公開前には最新の配置内容を確認してください。</p></section></div>`;
 }
+const provisionalStateLabels = {
+  current: '仮配置を更新しました',
+  waiting: '仮配置の更新待ち',
+  running: '仮配置を計算中',
+  stale: '入力が変更され、再計算が必要です',
+  failed: '仮配置の計算に失敗しました',
+  formal: '正式な配置に移行済み',
+  inactive: '仮配置の対象期間外',
+};
+
+function provisionalStatus() {
+  if (!canViewProvisional()) return '';
+  const refresh = b('refreshProvisional', '仮配置の状況を更新');
+  const view = provisionalReception;
+  if (!view) return `<section class="panel"><h2>仮配置の状況</h2><p role="status">状況を取得できませんでした。</p>${refresh}</section>`;
+  const current = view.provisional;
+  let metrics = '';
+  if (current) {
+    const { computedAtMs, summary, score, workload } = current;
+    const stats = [
+      ['希望コマ数', summary.desired],
+      ['仮配置済み', summary.assigned],
+      ['未配置', summary.missing],
+      ['通常担当の一致率', score.regularEvaluated
+        ? `${Math.round(100 * score.regularMatches / score.regularEvaluated)}%（${score.regularMatches}/${score.regularEvaluated}）`
+        : '未評価'],
+      ['追加の講師勤務日数（延べ）', workload.newTeacherDays],
+      ['講師の拘束時間の増分（分）', workload.extraSpanMinutes],
+      ['講師の空きコマの増減', workload.netGapPeriods],
+    ];
+    metrics = `<p class="muted">計算日時（日本時間） ${esc(fmtTime(computedAtMs).replace('T', ' '))}</p>
+      <dl class="booking-placement-metrics">${stats.map(([label, value]) =>
+        `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
+  }
+  return `<section class="panel"><h2>仮配置の状況</h2>
+    <p role="status">${esc(provisionalStateLabels[view.provisionalState])}</p>${metrics}${refresh}</section>`;
+}
+
+function provisionalPolicyForm() {
+  if (!canViewProvisional()) return '';
+  if (!provisionalReception) return provisionalStatus();
+  const { threshold, dynamicDemandControl } = provisionalReception;
+  const disabled = canEditProvisional() ? '' : 'disabled';
+  return `<section class="panel"><h2>動的受付の制御強度</h2>
+    <p>動的受付制御 ${dynamicDemandControl ? '有効' : '無効'}</p>
+    <p class="muted">設定値が高いほど、候補枠を追加開放するまでに必要な利用率が高くなります。</p>
+    <p>現在の追加開放基準 ${threshold ?? 85}%${threshold === null ? '（既定値）' : ''}</p>
+    <form id="provisionalPolicyForm">
+      <label class="field">追加開放基準（%）<input name="threshold" type="number" min="50" max="100" step="1"
+        value="${threshold ?? 85}" required ${disabled}></label>
+      <div class="actions"><button type="submit" class="primary" ${disabled}>基準を保存</button>
+        ${b('resetProvisionalPolicy', '設定を解除して85%に戻す', 'secondary', threshold === null ? 'disabled' : disabled)}
+        ${b('refreshProvisional', '設定を再読み込み')}</div>
+    </form></section>`;
+}
+
+function provisionalSlotControls(slot) {
+  if (!slot) return '';
+  const { id, override, assigned, reason, disabled } = slot;
+  const manualLabel = override === 'closed' ? '手動で受付停止中' : override === 'open' ? '手動で受付再開済み' :
+    provisionalReception.dynamicDemandControl ? '自動制御' : '自動制御なし';
+  const reasonLabel = disabled || (reason === 'closed' && override !== 'closed') ? '受付期間外・休講等' :
+    reason === 'capacity' ? '物理定員に到達' :
+    reason === 'balance' && override === null ? '動的受付停止中' : '';
+  const editable = canEditProvisional();
+  const button = (mode, label, blocked = false) =>
+    b(`provisionalSlot:${mode}:${id}`, label, 'secondary', editable && !blocked ? '' : 'disabled');
+  return `<p>${manualLabel}${reasonLabel ? ` ／ ${reasonLabel}` : ''}
+    ${assigned !== null ? ` ／ 仮配置 ${assigned}名` : ''}</p>
+    <div class="actions">
+      ${button('closed', '受付を停止', disabled || override === 'closed')}
+      ${button('open', '受付を再開', disabled || override === 'open')}
+      ${override !== null ? button('auto', '手動設定を解除') : ''}
+    </div>`;
+}
+
 function receptionWorkspace(){
   const configured=settings?.bookingMode==='flexible'?'希望日時方式':'固定方式';
   const opening=settings?.openingAt?fmtTime(settings.openingAt).replace('T',' '):'未設定';
@@ -566,7 +695,19 @@ function datesSummary() {
     .join('');
 }
 function capacity() {
-  return `<section class="panel"><h2>日時別の定員・残り枠</h2><p class="muted">定員と残り枠は閲覧専用です。既存の確保枠を変更せず、個別人数の設定は使用できません。</p>${demand.map((x) => `<div class="noticebox"><strong>${esc(dateText(x.date))} ${esc(x.start)}〜${esc(x.end)}</strong><p>残り ${esc(x.remaining)}／${esc(x.capacity)}枠 ${x.overbooked ? '（要調整）' : ''} ${x.disabled ? '（休講）' : ''}</p></div>`).join('')}</section>`;
+  const provisionalBySlot = new Map((canViewProvisional() ? provisionalReception?.slots || [] : [])
+    .map((slot) => [slot.id, slot]));
+  const provisionalTools = canViewProvisional()
+    ? `<p class="muted">手動で停止・再開したコマは自動制御の対象から外れます。再開時も物理定員・休講条件が適用されます。</p>
+      ${b('refreshProvisional', '受付状況を再読み込み')}
+      ${provisionalReception ? '' : '<p role="status">動的受付の状況を取得できませんでした。</p>'}`
+    : '';
+  return `<section class="panel"><h2>日時別の定員・残り枠</h2>
+    <p class="muted">残り枠には物理定員に基づく数を表示します。</p>${provisionalTools}
+    ${demand.map((slot) => `<div class="noticebox"><strong>${esc(dateText(slot.date))} ${esc(slot.start)}〜${esc(slot.end)}</strong>
+      <p>残り ${esc(slot.remaining)}／${esc(slot.capacity)}枠 ${slot.overbooked ? '（要調整）' : ''} ${slot.disabled ? '（休講）' : ''}</p>
+      ${provisionalSlotControls(provisionalBySlot.get(slot.id))}
+    </div>`).join('')}</section>`;
 }
 function teacherLimits() {
   return `<section class="panel"><h2>講師の勤務希望と担当上限</h2><p class="muted">講師1人最大2人。人数はここでは変更できません。既存の制限がある場合は管理担当者へ確認してください。</p>${teachers.map((t) => `<div class="noticebox"><strong>${esc(t.name)}</strong><p>勤務希望 ${esc(t.slots.length)}コマ</p></div>`).join('')}</section>`;
@@ -673,9 +814,9 @@ function render() {
     '<div id="app">' +
     controls() +
     (tab === 'dashboard'
-      ? dashboard()
+      ? dashboard() + provisionalStatus()
       : tab === 'placement'
-        ? (placementTabAvailable()?'':'<section class="panel">この講習では自動配置を利用できません。</section>')
+        ? (placementTabAvailable() ? provisionalStatus() : '<section class="panel">この講習では自動配置を利用できません。</section>')
       : tab === 'students' || tab === 'qr'
         ? listStudents()
       : tab === 'dates'
@@ -684,7 +825,7 @@ function render() {
           ? capacity()
           : tab === 'teachers'
             ? teacherLimits()
-            : receptionWorkspace()) +
+            : receptionWorkspace() + provisionalPolicyForm()) +
     ((tab === 'students' || tab === 'dashboard') && studentId && ['published', 'unpublished'].includes(editorMode)
       ? editPublished(editorKey)
       : (tab === 'students' || tab === 'dashboard') && studentId && editorMode === 'admin'
@@ -892,6 +1033,25 @@ async function bulkPrint(rows = roster, label = '全生徒のQRを取得') {
 }
 async function runAction(a) {
   if (!canInteract()) return;
+  if (a === 'refreshProvisional' && canViewProvisional()) {
+    await guarded('仮配置状況の取得', refreshProvisionalReception);
+    return;
+  }
+  if (a === 'resetProvisionalPolicy' && tab === 'settings' && provisionalReception?.threshold !== null) {
+    await changeProvisionalReception(provisionalReceptionPolicy, { threshold: null }, '制御強度の解除');
+    return;
+  }
+  if (a.startsWith('provisionalSlot:') && tab === 'capacity' && provisionalReception) {
+    const [, mode, slotId] = a.split(':');
+    const override = mode === 'auto' ? null : mode;
+    const slot = provisionalReception.slots.find((entry) => entry.id === slotId);
+    if (slot && validReceptionOverride(override) && slot.override !== override &&
+        (!slot.disabled || override === null)) {
+      const label = override === 'closed' ? 'コマの受付停止' : override === 'open' ? 'コマの受付再開' : 'コマの手動設定解除';
+      await changeProvisionalReception(provisionalReceptionSlot, { slotId, override }, label);
+    }
+    return;
+  }
   if (a.startsWith('tab:')) {
     tab = a.slice(4);
     if(tab==='placement'&&!placementTabAvailable())tab='dashboard';
@@ -1139,6 +1299,17 @@ function wire() {
           `休校日に予約済みの枠が${result.warnings.length}件あります。既存データは保持しています。日時別希望一覧で調整してください。`,
           true,
         );
+    });
+  }
+  const policy = $('provisionalPolicyForm');
+  if (policy) {
+    policy.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (!canInteract() || !policy.isConnected || !canEditProvisional()) return;
+      const threshold = policy.elements.namedItem('threshold').valueAsNumber;
+      if (validReceptionThreshold(threshold)) {
+        void changeProvisionalReception(provisionalReceptionPolicy, { threshold }, '制御強度の保存');
+      }
     });
   }
   const edit = $('adminEditForm');
